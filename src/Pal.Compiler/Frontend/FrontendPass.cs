@@ -2280,7 +2280,7 @@ public static partial class FrontendPass
             c.ModelSymbol.Name, c.ModelType, modelBody, refinements.ToImmutable(),
             invariants.ToImmutable(), observations)
         {
-            BaseClass = c.BaseSymbol?.Name,
+            BaseType = c.BaseSymbol is null ? null : (IrClassType)known.MapType(c.BaseSymbol)!,
             IsAbstract = c.IsAbstract,
             IsOpen = c.IsOpen,
             ForgetBody = forgetBody,

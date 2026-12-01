@@ -56,15 +56,7 @@ public sealed class SpecScope
 
     public void Bind(string name, Term term) => _values[name] = term;
     public void BindType(string name, IrType type) => _types[name] = type;
-    public IrType Instantiate(IrType type) => type switch {
-        IrTypeParamType p when _types.TryGetValue(p.Name, out var actual) => actual,
-        IrNamedType n => n with { TypeArguments = [.. n.TypeArguments.Select(Instantiate)] },
-        IrClassType c => c with { TypeArguments = [.. c.TypeArguments.Select(Instantiate)] },
-        IrSeqType s => s with { Element = Instantiate(s.Element) },
-        IrArrayType a => a with { Element = Instantiate(a.Element) },
-        IrOptionType o => o with { Inner = Instantiate(o.Inner) },
-        _ => type
-    };
+    public IrType Instantiate(IrType type) => TypeSubstitution.Apply(type, _types);
 
     public bool TryGet(string name, out Term term) => _values.TryGetValue(name, out term);
 

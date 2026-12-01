@@ -13518,3 +13518,27 @@ negative successes. No new admissions, assumed contracts, SMT-skipping options,
 or dynamic-reference injectivity assumptions are introduced. Compiler-generated
 hierarchies, generic evidence substitution, open-class self calls, and
 separate-unit regressions remain gates for later milestones.
+
+### R40.7. Instantiated ancestry and simultaneous substitution
+
+The IR stores an immediate base as an `IrClassType`, not just its declaration
+name. Its arguments are expressed in the child's parameter context. To view a
+constructed child at an ancestor, bind the child's parameters to its actual
+arguments, substitute simultaneously into the immediate base, then repeat.
+Substitution does not recursively substitute its own replacements: exchanging
+two parameter names must exchange them, not collapse them.
+
+Substitution traverses composite types, including user specification types,
+ghosts, delegates, enumerable scalar protocols, and nominal cast targets,
+preserving nullability and representation/equality-storage flags. Open-class
+splitting retains the generic receiver arguments and makes the generated leaf's
+base the original class applied to its declaration parameters. An override's
+receiver model and observation type use its instantiated ancestor, not the
+leaf's argument list.
+
+These metadata and receiver-planning rules are implemented and covered by
+`make -s -C test hierarchy-ir`. Unit manifests retain source identities and
+hashes; `UnitGraph` reconstructs this IR by lowering referenced sources, rather
+than serializing a second, potentially divergent hierarchy representation.
+Generic hierarchy emission remains refused until the vtable/cast and generated
+C# proof gates are complete.

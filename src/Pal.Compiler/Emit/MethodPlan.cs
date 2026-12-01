@@ -112,7 +112,7 @@ public sealed class MethodPlan
         ImmutableArray<IrClassType> heaps = default, ImmutableArray<RegionUse> held = default,
         ImmutableArray<IrFieldDecl> openFields = default, ImmutableArray<IrFieldDecl> resultOwned = default,
         bool heapsKept = false, IReadOnlyDictionary<string, IrMethod>? methods = null,
-        OwnerBorrow? ownerBorrow = null)
+        OwnerBorrow? ownerBorrow = null, IrHierarchy? hierarchy = null)
     {
         _spec = spec;
         Held = held.IsDefault ? [] : held;
@@ -503,16 +503,18 @@ public sealed class MethodPlan
                     // same shape `inv x #p m`, which is why one substitution suffices and
                     // no other rule below changes.
                     var view = p.Name == Names.This && method.Overrides is { } b ? b : klass.Name;
+                    var seen = view == klass.Name ? klass
+                        : hierarchy?.View(klass, view)
+                          ?? throw new InvalidOperationException($"Missing ancestry from {klass} to {view}");
                     // R15.3. The receiver's model type is the class's model applied to
                     // the arguments the receiver's *type* carries; for a method of
                     // `Node<T>` they are the method's own type binders (R15.1).
                     var modelType = Types.Applied(
                         $"{Names.ClassModule(view)}.{Names.ClassModel(view)}",
-                        (p.Type as IrClassType)?.TypeArguments ?? []);
+                        seen.TypeArguments);
                     var inv = view == klass.Name
                         ? $"{Names.ClassModule(klass.Name)}.{Names.ClassInv(klass.Name)}"
                         : $"{Names.ClassModule(klass.Name)}.{Names.ClassAsBase(klass.Name, view)}";
-                    var seen = view == klass.Name ? p.Type : new IrClassType(view);
 
                     binders.Add($"({name}: {Types.Render(p.Type)})");
                     ghostBinders.Add($"(#{preModel}: erased ({modelType}))");

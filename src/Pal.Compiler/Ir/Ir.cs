@@ -1282,7 +1282,10 @@ public sealed record IrClass(
     /// R9.1. The translated class this one derives from, if any. Non-null and
     /// <see cref="IsAbstract"/> false is a leaf; null and abstract is a root.
     /// </summary>
-    public string? BaseClass { get; init; }
+    public string? BaseClass => BaseType?.Name;
+
+    /// <summary>The immediate base instantiated in this class's type parameters.</summary>
+    public IrClassType? BaseType { get; init; }
 
     /// <summary>
     /// R9.1/R9.2. An <c>abstract class</c>: no representation, no

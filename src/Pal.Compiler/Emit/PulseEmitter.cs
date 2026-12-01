@@ -294,6 +294,7 @@ public sealed class PulseEmitter(DiagnosticBag diagnostics)
 {
     private readonly SpecEmitter _spec = new(diagnostics);
     private Dictionary<string, IrClass> _classes = [];
+    private IrHierarchy _ancestry = new([]);
     private Dictionary<string, IrStruct> _structs = [];
     private readonly HierarchyEmitter _hierarchy = new(new SpecEmitter(diagnostics), diagnostics);
     private readonly RecursiveEmitter _recursive =
@@ -366,6 +367,7 @@ public sealed class PulseEmitter(DiagnosticBag diagnostics)
         var modules = ImmutableArray.CreateBuilder<EmittedModule>();
         _classes = all.OfType<IrClass>()
             .GroupBy(c => c.Name).ToDictionary(g => g.Key, g => g.First());
+        _ancestry = new(_classes.Values);
         _structs = all.OfType<IrStruct>()
             .GroupBy(s => s.Name).ToDictionary(g => g.Key, g => g.First());
         // R9.19. Both spec emitters need the base chain, to compose R9.6's forgetting when
@@ -2236,7 +2238,7 @@ public sealed class PulseEmitter(DiagnosticBag diagnostics)
                 ? openClass.Fields : default,
             method.ReturnType is IrNamedType rn && _ownedFields.TryGetValue(rn.Name, out var ro) ? ro : default,
             _heapsKept.Contains(method.Name), _methods,
-            _ownerBorrows.TryGetValue(method.Name, out var ownerBorrow) ? ownerBorrow : null);
+            _ownerBorrows.TryGetValue(method.Name, out var ownerBorrow) ? ownerBorrow : null, _ancestry);
 
         var sb = new StringBuilder();
         sb.AppendLine($"module {Names.FunctionModule(method.Name)}");

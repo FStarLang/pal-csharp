@@ -156,7 +156,7 @@ internal static class OpenClasses
             c.Loc, leafName, c.Fields, c.ModelMember, c.ModelType, c.ModelBody,
             c.ModelRefinements, c.Invariants, [])
         {
-            BaseClass = c.Name,
+            BaseType = IrHierarchy.Self(c),
             IsAbstract = false,
             // R9.6. The leaf adds nothing to what its own abstract half knows, so the
             // forgetting function is the identity — which R9.15e made survivable.
@@ -236,7 +236,8 @@ internal static class OpenClasses
     /// </summary>
     private static ImmutableArray<IrParam> Receiver(IrMethod m, string owner) =>
         m.Parameters is [{ Name: Names.This } self, .. var rest]
-            ? [self with { Type = new IrClassType(owner) }, .. rest]
+            ? [self with { Type = self.Type is IrClassType type
+                ? type with { Name = owner } : new IrClassType(owner) }, .. rest]
             : m.Parameters;
 
     /// <summary>The member's own name, with <see cref="Naming.Of"/>'s qualifier removed.</summary>
