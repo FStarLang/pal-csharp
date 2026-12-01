@@ -401,6 +401,23 @@ Still open for SortedSet's `GetViewBetween`:
 - a window used as a temporary rather than a local;
 - more than one upcast edge.
 
+Blocker for the first item (`test/pulse_facts/VirtualLendFacts.fst`): a `virtual`
+method that returns a base-typed window needs a slot that promises a base object. With
+today's tables (`slots` → `object` → `slots`), that occurrence is not strictly positive,
+and F* refuses it. Composing trades is not the problem: the override's
+`_underlying.GetViewBetween` can combine the inner trade with the view's parked state.
+Parameterising the slots by the predicate that returned objects satisfy is accepted. What
+is missing is the fixpoint `self == owns`. Pulse has no guarded fixpoint for slprops, and
+every definition tried so far mentions `owns` again. Options, none chosen yet:
+1. Stratify by an erased level `k`, so that a level-`k+1` table returns level-`k`
+   windows. This needs no axiom, but levels enter the public contracts, which bounds the
+   depth of views of views. It would weaken specs.
+2. Add a trusted knot next to R9.22's `try_recover`. It states that the base predicate
+   is a fixpoint of the parameterised one. It would be a new axiom, so it needs approval.
+3. Find an axiom-free encoding built on `later` and `slprop_ref` (Iris-style guarded
+   recursion). This is a research study. Its cost would be later credits at each
+   dispatch of a returned window.
+
 ### M5. Migrate SortedSet's receiver hierarchy and contracts
 
 Depends on M1-M4 passing independently of the runtime sample.

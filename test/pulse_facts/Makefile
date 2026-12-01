@@ -33,7 +33,8 @@ all: $(CACHE_DIR)/PulseFacts.fst.checked $(CACHE_DIR)/StructFacts.fst.checked \
      $(CACHE_DIR)/DispatchDomainFacts.fst.checked \
      $(CACHE_DIR)/OpenWorldCastFacts.fst.checked \
      $(CACHE_DIR)/LentWindowFacts.fst.checked \
-     $(CACHE_DIR)/LentReturnFacts.fst.checked
+     $(CACHE_DIR)/LentReturnFacts.fst.checked \
+     $(CACHE_DIR)/VirtualLendFacts.fst.checked
 
 $(CACHE_DIR)/GenericDispatchFacts.fst.checked: GenericDispatchFacts.fst
 	@mkdir -p $(CACHE_DIR)
@@ -165,3 +166,7 @@ $(CACHE_DIR)/TreeCursorFacts.fst.checked: TreeCursorFacts.fst
 
 clean:
 	rm -rf $(CACHE_DIR)
+
+$(CACHE_DIR)/VirtualLendFacts.fst.checked: VirtualLendFacts.fst
+	@mkdir -p $(CACHE_DIR)
+	$(FSTAR_EXE) $(FSTAR_OPTIONS) $(LIB_OPTIONS) VirtualLendFacts.fst
