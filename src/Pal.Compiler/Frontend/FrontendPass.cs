@@ -2224,6 +2224,7 @@ public static partial class FrontendPass
                 Locations.From(f.Symbol.Locations.FirstOrDefault() ?? Location.None), f.Name, f.Mapped)
             {
                 IsBackward = Declarations.Has(f.Symbol, known.BackwardAttribute),
+                IsLent = Declarations.Has(f.Symbol, known.LentAttribute),
                 IsGhost = GhostStorage.Is(f.Symbol, known),
                 IsNullableArray = f.Symbol is IFieldSymbol
                 {
@@ -2231,6 +2232,9 @@ public static partial class FrontendPass
                 },
             })
             .ToImmutableArray();
+
+        if (fields.Any(f => f.IsLent))
+            CheckLent(c, fields, diagnostics);
 
         // R12.1. Everything below this point derives something from the model — the
         // abstraction, the invariant, the observations, the recursion. A `[Plain]` class
@@ -2333,6 +2337,32 @@ public static partial class FrontendPass
             Recursion = Recursion(c, fields, modelBody, known, diagnostics),
             TypeParameters = [.. c.Symbol.TypeParameters.Select(t => t.Name)],
         };
+    }
+
+    /// <summary>
+    /// R9.24. The shapes a lent window may take. Its reference is a record of the lent owner
+    /// and a cell, so the class must be one whose every reference is built by its own
+    /// constructor and read through that cell: sealed, owned, not recursive, and owning
+    /// nothing besides the lent object, which is what <c>Pal.Restore</c> gives back.
+    /// </summary>
+    private static void CheckLent(ClassCandidate c, ImmutableArray<IrFieldDecl> fields, DiagnosticBag diagnostics)
+    {
+        var lent = fields.Where(f => f.IsLent).ToList();
+        void Refuse(IrLoc loc, string why) =>
+            diagnostics.Error("PALCS0867", loc,
+                $"`[Lent]` on `{c.Symbol.Name}` is not translated here: {why} (doc/translation.md R9.24).");
+        if (lent.Count > 1) { Refuse(lent[1].Loc, "a class lends at most one owner"); return; }
+        var field = lent[0];
+        var symbol = c.Fields.First(f => f.Name == field.Name).Symbol;
+        if (symbol is not IFieldSymbol { IsReadOnly: true })
+            Refuse(field.Loc, $"`{field.Name}` must be a `readonly` field, so that the reference can hold it");
+        else if (field.Type is not IrClassType { Nullable: false, Plain: false })
+            Refuse(field.Loc, $"`{field.Name}` must hold a non-null object the class owns");
+        else if (!c.Symbol.IsSealed || c.IsAbstract || c.IsPlain || c.IsOpen || c.IsRegion)
+            Refuse(field.Loc, "the class must be sealed and own its representation");
+        else if (fields.FirstOrDefault(f => !f.IsLent && (f.Type is IrArrayType ||
+                     f.Type is IrClassType { Plain: false } || f.Type is IrClassType { Name: var n } && n == c.Symbol.Name)) is { } other)
+            Refuse(other.Loc, $"`{other.Name}` owns a resource, and a lent window owns only what it gives back");
     }
 
     /// <summary>

@@ -38,7 +38,7 @@ public sealed class Plain<T> : Store<T>
 [Invariant("Pal.Implies(fresh, Pal.Same(cache, source.Item))")]
 public sealed class Cached<T> : Store<T>
 {
-    private Plain<T> source;
+    [Lent] private readonly Plain<T> source;
     private T cache;
     private bool fresh;
 
@@ -104,6 +104,33 @@ public static class StoreClients
     {
         Update(store, value);
         return Update(store, value);
+    }
+
+    // R9.24. The owner lent to a window comes back after calls on the window, at the
+    // value the window last gave it.
+    [Ensures("Result == newValue")]
+    public static int Lend(int oldValue, int newValue)
+    {
+        var s = new Plain<int>(oldValue);
+        var w = new Cached<int>(s, 0);
+        Update(w, newValue);
+        Pal.Restore(w, s);
+        return s.Get();
+    }
+
+    // R9.24. A lent owner given back is the lender's again, to use and lend again.
+    [Ensures("Result == second")]
+    public static int LendTwice(int first, int second)
+    {
+        var s = new Plain<int>(first);
+        var w = new Cached<int>(s, 0);
+        Update(w, first);
+        Pal.Restore(w, s);
+        s.Set(second);
+        var v = new Cached<int>(s, 0);
+        int got = v.Get();
+        Pal.Restore(v, s);
+        return got;
     }
 
     [Ensures("Result != null")]

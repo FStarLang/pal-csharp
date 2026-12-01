@@ -2462,7 +2462,11 @@ public sealed class StmtLowerer(
                 // span was created, and that is recorded on its slot, which only the
                 // emitter has.
                 case nameof(PalLang.Pal.Restore):
-                    return new IrGhostStmt(loc, GhostKind.Restore, _spec.Lower(args[0].Expression), null);
+                    return new IrGhostStmt(loc, GhostKind.Restore, _spec.Lower(args[0].Expression), null)
+                    {
+                        // R9.24. A lent window names the owner it gives back.
+                        Owner = args.Count > 1 ? _spec.Lower(args[1].Expression) : null,
+                    };
                 // `Invariant`, `Decreases` and `Requires`/`Ensures` are consumed by the
                 // enclosing construct, not emitted here; see ExtractLoopSpecs.
                 case nameof(PalLang.Pal.Invariant):

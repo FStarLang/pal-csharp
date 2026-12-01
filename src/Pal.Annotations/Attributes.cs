@@ -226,6 +226,19 @@ public sealed class FracAttribute(string permission) : Attribute
 [AttributeUsage(AttributeTargets.Field)]
 public sealed class BackwardAttribute : Attribute;
 
+/// <summary>
+/// R9.24. A lent owner: a <c>readonly</c> field that holds an object the class was lent at
+/// construction and gives back through <see cref="Pal.Restore{W, O}(W, O)"/>.
+/// <para>
+/// The field is part of the reference itself, not of the mutable representation, so
+/// "this window holds that owner" is a fact about the reference value and survives any
+/// call the window is passed to, including one at a base type. At most one per class; the
+/// class is sealed, and its other fields own nothing.
+/// </para>
+/// </summary>
+[AttributeUsage(AttributeTargets.Field)]
+public sealed class LentAttribute : Attribute;
+
 /// <summary>This reference is known non-null; no null obligation is generated.</summary>
 [AttributeUsage(AttributeTargets.Parameter | AttributeTargets.Field)]
 public sealed class NonNullAttribute : Attribute;

@@ -126,6 +126,18 @@ public static class Names
     // Nothing here is per-example: every name is a function of the class.
     // -----------------------------------------------------------------------
 
+    /// <summary>R9.24. A lent class's reference: the lent owner and the cell holding the record.</summary>
+    public static string ClassLentRef(string name) => "class_" + name + "__lent";
+
+    /// <summary>R9.24. The reference's component holding the record's box.</summary>
+    public const string LentCell = "lent_cell";
+
+    /// <summary>R9.24. The reference's component holding the lent owner.</summary>
+    public static string LentOwner(string field) => "lent_" + field;
+
+    /// <summary>R9.24. Gives the lent owner back, ending the window.</summary>
+    public static string ClassRestore(string name) => "class_" + name + "__restore";
+
     /// <summary>R10.2. The nullable object reference, <c>B.box class_C__raw</c>.</summary>
     public static string ClassOpt(string name) => "class_" + name + "__opt";
 

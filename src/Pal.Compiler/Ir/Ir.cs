@@ -980,6 +980,8 @@ public sealed record IrGhostStmt(IrLoc Loc, GhostKind Kind, IrExpr? Prop, string
     public IrType? Type { get; init; }
     /// <summary>A named ghost-parameter snapshot already has an erased binder.</summary>
     public bool ErasedSource { get; init; }
+    /// <summary>R9.24. For a two-argument <see cref="GhostKind.Restore"/>, the owner given back.</summary>
+    public IrExpr? Owner { get; init; }
 }
 
 // ---------------------------------------------------------------------------
@@ -1163,6 +1165,12 @@ public sealed record IrFieldDecl(IrLoc Loc, string Name, IrType Type)
     /// whoever holds the struct holds the object's invariant alongside it.
     /// </summary>
     public bool IsOwned { get; init; }
+
+    /// <summary>
+    /// R9.24. A <c>[Lent]</c> owner: held in the reference itself as well as in the record,
+    /// so which object it is survives any call the reference is passed to.
+    /// </summary>
+    public bool IsLent { get; init; }
 }
 
 /// <summary>One argument of a recursive class's model constructor (R10.5).</summary>
@@ -1279,6 +1287,9 @@ public sealed record IrClass(
     /// said by the user, in a predicate the user also wrote.
     /// </summary>
     public bool IsPlain { get; init; }
+
+    /// <summary>R9.24. The class's <c>[Lent]</c> field, if it has one.</summary>
+    public IrFieldDecl? Lent => Fields.FirstOrDefault(f => f.IsLent);
 
     /// <summary>
     /// The source type is a sealed plain reference class directly inheriting object,

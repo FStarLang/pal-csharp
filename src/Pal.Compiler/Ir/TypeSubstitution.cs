@@ -84,6 +84,10 @@ public sealed class IrHierarchy(IEnumerable<IrClass> declarations)
     public bool IsDynamic(string name) =>
         _classes.TryGetValue(name, out var declaration) && declaration.IsAbstract;
 
+    /// <summary>R9.24. The <c>[Lent]</c> field of this class, if it has one.</summary>
+    public IrFieldDecl? Lent(string name) =>
+        _classes.TryGetValue(name, out var declaration) ? declaration.Lent : null;
+
     /// <summary>R9.23. Whether this class takes part in a hierarchy (R9.1).</summary>
     public bool InHierarchy(string name) =>
         _classes.TryGetValue(name, out var declaration) && declaration.InHierarchy;

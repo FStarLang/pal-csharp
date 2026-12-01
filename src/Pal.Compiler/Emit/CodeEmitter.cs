@@ -747,6 +747,16 @@ public sealed class CodeEmitter(
         // object is allocated with every field at its default, and the body is then an
         // ordinary method body over the open representation. R24.7: so does one over a
         // class with a nullable array field, whose `null` the open path knows how to own.
+        if (decl.Lent is { } refused && (RequiresOpenConstruction(decl, method.Body) ||
+                statements is [IrExprStmt { Expr: IrCall { ConstructorChain: true } }, ..] ||
+                !statements.Any(st => st is IrAssign { Target: IrField { Receiver: IrVar { Name: Names.This } } lf, Value: IrVar v }
+                    && lf.Field == refused.Name && method.Parameters.Any(p => p.Name == v.Name))))
+        {
+            diagnostics.Error("PALCS0867", method.Loc,
+                $"`[Lent]` on `{decl.Name}` is not translated here: its constructor must assign " +
+                $"`{refused.Name}` a parameter, among field initialisations only (doc/translation.md R9.24).");
+            return;
+        }
         if (RequiresOpenConstruction(decl, method.Body))
         {
             ConstructOpen(method, decl, alloc, statements);
@@ -803,7 +813,9 @@ public sealed class CodeEmitter(
                        + " = " + value);
         }
 
-        Line($"let {Names.Result} = B.alloc #{PulseEmitter.RegionRaw(alloc)} ({{ {string.Join("; ", fields)} }});");
+        // R9.24. A lent window's record goes in a cell its reference carries beside the owner.
+        var allocated = decl.Lent is null ? Names.Result : FreshValue("cell");
+        Line($"let {allocated} = B.alloc #{PulseEmitter.RegionRaw(alloc)} ({{ {string.Join("; ", fields)} }});");
         // R10.6b. `new` never returns null in C#, and under R10.2 that is a *typing*
         // obligation rather than a fact about the encoding: the constructor returns
         // `class_C`, the non-null refinement, while `B.alloc` returns `class_C__opt`.
@@ -811,7 +823,14 @@ public sealed class CodeEmitter(
         // applied to the `pts_to` the allocation just produced. The emitter is not
         // inventing a proof here — it is discharging, once and uniformly, the C#
         // guarantee that the surface type already states.
-        Line($"B.pts_to_not_null {Names.Result};");
+        Line($"B.pts_to_not_null {allocated};");
+        if (decl.Lent is { } lent)
+        {
+            var module = Names.ClassModule(decl.Name);
+            Line($"let {Names.Result} = {{ {module}.{Names.LentOwner(lent.Name)} = {initialisers[lent.Name]}; " +
+                 $"{module}.{Names.LentCell} = {allocated} }};");
+            Line($"rewrite each {allocated} as {PulseEmitter.Cell(decl, Names.Result)};");
+        }
 
         if (decl.IsPlain)
         {
@@ -1639,7 +1658,7 @@ public sealed class CodeEmitter(
         writesRecord |= reopened;
 
         var record = FreshValue("rep");
-        var recordResource = $"B.pts_to {receiver.Binder} {receiver.PermArg}{record}";
+        var recordResource = $"B.pts_to {Cell(receiver.Type, receiver.Binder)} {receiver.PermArg}{record}";
         resources.Add(recordResource);
         if (writesRecord) existentials.Add(record);
         else fixedNames.Add((record, recordResource));
@@ -1653,7 +1672,7 @@ public sealed class CodeEmitter(
             framed.Fields.Where(f => !loopAssigned.Contains(f.Name)).ToList() is { Count: > 0 } kept)
         {
             var before = FreshValue("rep");
-            Line($"with {before}. assert (B.pts_to {receiver.Binder} {receiver.PermArg}{before});");
+            Line($"with {before}. assert (B.pts_to {Cell(receiver.Type, receiver.Binder)} {receiver.PermArg}{before});");
             foreach (var f in kept)
             {
                 var proj = Names.ClassProjection(klass.Name, f.Name);
@@ -1751,7 +1770,7 @@ public sealed class CodeEmitter(
                 // R27.25. A written record is read in a measure as `!this` is.
                 if (writesRecord)
                     measureScope.Bind($"{Names.This}.{f.Name}", new Term(
-                        $"(B.op_Bang {receiver.Binder}).{Names.ClassProjection(klass.Name, f.Name)}",
+                        $"(B.op_Bang {Cell(receiver.Type, receiver.Binder)}).{Names.ClassProjection(klass.Name, f.Name)}",
                         TermKind.Other, f.Type));
                 continue;
             }
@@ -1826,7 +1845,7 @@ public sealed class CodeEmitter(
                     new Term(projection, MethodPlan.KindOf(f.Type), f.Type), !writesRecord);
                 if (writesRecord && RegionsOf(decl).Any())
                     measureScope.Bind($"{Names.This}.{f.Name}", new Term(
-                        $"(B.op_Bang {receiver.Binder}).{Names.ClassProjection(klass.Name, f.Name)}",
+                        $"(B.op_Bang {Cell(receiver.Type, receiver.Binder)}).{Names.ClassProjection(klass.Name, f.Name)}",
                         MethodPlan.KindOf(f.Type), f.Type));
             }
         }
@@ -3033,7 +3052,7 @@ public sealed class CodeEmitter(
     private string ModelWitness(IrClass decl, Slot obj)
     {
         var raw = Fresh();
-        Line($"let {raw} = B.op_Bang {obj.Binder};");
+        Line($"let {raw} = B.op_Bang {PulseEmitter.Cell(decl, obj.Binder)};");
 
         var scope = new SpecScope();
         foreach (var field in decl.Fields)
@@ -4074,8 +4093,8 @@ public sealed class CodeEmitter(
                     FieldRegionWritten(wc);
                     return;
                 }
-                Line($"let {wcur} = B.op_Bang {wobj.NonNull};");
-                Line($"B.op_Colon_Equals {wobj.NonNull} " +
+                Line($"let {wcur} = B.op_Bang {Cell(wobj.Type, wobj.NonNull)};");
+                Line($"B.op_Colon_Equals {Cell(wobj.Type, wobj.NonNull)} " +
                      $"({{ {wcur} with {Names.ClassProjection(wc.Name, wfield.Field)} = {wvalue} }});");
                 return;
             }
@@ -4135,7 +4154,7 @@ public sealed class CodeEmitter(
                 else
                     value = Inject(FieldType(oc, field.Field), a.Value, Expr(a.Value));
                 var current = Fresh();
-                Line($"let {current} = B.op_Bang {obj.NonNull};");
+                Line($"let {current} = B.op_Bang {Cell(obj.Type, obj.NonNull)};");
                 if (FieldType(oc, field.Field) is IrArrayType fat)
                 {
                     // R22.12. The object owns the array a field holds, so replacing the
@@ -4171,7 +4190,7 @@ public sealed class CodeEmitter(
                     if (fdecl.IsNullableArray && a.Value is not IrNull && !IsNullableArray(a.Value))
                         Line($"NA.intro {value};");
                 }
-                Line($"B.op_Colon_Equals {obj.NonNull} " +
+                Line($"B.op_Colon_Equals {Cell(obj.Type, obj.NonNull)} " +
                      $"({{ {current} with {Names.ClassProjection(oc.Name, field.Field)} = {value} }});");
                 return;
             }
@@ -4606,7 +4625,7 @@ public sealed class CodeEmitter(
                 && !later.Any(e => e is IrStmtExpr or IrRaise);
             if (!readOnly) continue;
             var t = Fresh();
-            Line($"let {t} = B.op_Bang {obj.NonNull};");
+            Line($"let {t} = B.op_Bang {Cell(obj.Type, obj.NonNull)};");
             texts[i] = $"{t}.{Names.ClassProjection(oc.Name, f.Field)}";
         }
         return texts;
@@ -5307,7 +5326,7 @@ public sealed class CodeEmitter(
         var rep = FreshValue("rep");
         var heaps = RegionsOf(decl).Select(k => (k, FreshValue(Frontend.Region.HeapBinder(k.Name)))).ToList();
         var held = string.Join(" ** ",
-            new[] { $"B.pts_to {self.Binder} {self.PermArg}{rep}" }
+            new[] { $"B.pts_to {Cell(self.Type, self.Binder)} {self.PermArg}{rep}" }
                 .Concat(heaps.Select(h => PulseEmitter.RegionAt(h.k, self.Fraction ?? "1.0R", h.Item2))));
         Line($"with {rep} {string.Join(" ", heaps.Select(h => h.Item2))}. assert ({held});");
         // What the callee ensures is what the code after the call knows: a `try` is not
@@ -5396,7 +5415,7 @@ public sealed class CodeEmitter(
         var klass = (IrClassType)obj.Type;
         if (classes is null || !classes.TryGetValue(klass.Name, out var decl)) return;
         var raw = Fresh();
-        Line($"let {raw} = B.op_Bang {obj.Binder};");
+        Line($"let {raw} = B.op_Bang {Cell(obj.Type, obj.Binder)};");
         foreach (var field in decl.Fields.Where(f => f.Type is IrArrayType))
         {
             var projection = $"{raw}.{Names.ClassProjection(decl.Name, field.Name)}";
@@ -5404,7 +5423,7 @@ public sealed class CodeEmitter(
             Line($"with {contents}. assert ({PulseEmitter.ArrayPts(field)} {projection} {contents});");
             Line($"drop_ ({PulseEmitter.ArrayPts(field)} {projection} {contents});");
         }
-        Line($"drop_ (B.pts_to {obj.Binder} {raw});");
+        Line($"drop_ (B.pts_to {Cell(obj.Type, obj.Binder)} {raw});");
     }
 
     /// <summary>
@@ -6147,6 +6166,7 @@ public sealed class CodeEmitter(
     /// </remarks>
     private void Restore(IrGhostStmt g)
     {
+        if (g.Owner is not null) { RestoreLent(g, g.Owner); return; }
         if (g.Prop is not IrVar v || Lookup(v.Name) is not { Kind: SlotKind.Span } slot)
         {
             diagnostics.SpanWindow(g.Loc, "`Pal.Restore` of anything but a borrowed span local");
@@ -6171,6 +6191,50 @@ public sealed class CodeEmitter(
         // R17.9. The span a window was borrowed from owns its memory again.
         if (slot.Parent is { } parent && _slots.TryGetValue(parent, out var lent))
             _slots[parent] = lent with { Lent = false };
+    }
+
+    /// <summary>
+    /// R9.24. <c>Pal.Restore(w, s)</c>: ends the lend, giving <c>s</c> back at the model
+    /// the window last had of it. The window's reference names its owner, so that it is
+    /// <c>s</c> is a fact about two values, and no call made on the window can disturb it.
+    /// After this the window is gone, as a span is after its own restore.
+    /// </summary>
+    private void RestoreLent(IrGhostStmt g, IrExpr ownerExpr)
+    {
+        void Refuse(string why) => diagnostics.Error("PALCS0867", g.Loc,
+            $"`Pal.Restore` {why} (doc/translation.md R9.24).");
+        if (g.Prop is not IrVar wv || Lookup(wv.Name) is not { Kind: SlotKind.Object, Type: IrClassType wt } window ||
+            classes is null || !classes.TryGetValue(wt.Name, out var decl) || decl.Lent is not { } lent)
+        {
+            Refuse("of an owner needs a local lent window as its first argument");
+            return;
+        }
+        if (_params.ContainsKey(wv.Name) || window.Fraction is not null)
+        {
+            Refuse($"of `{wv.Name}`, which this method does not own whole");
+            return;
+        }
+        if (ownerExpr is not IrVar ov || Lookup(ov.Name) is not { Kind: SlotKind.Value, Given: not null } owner ||
+            owner.Type is not IrClassType ot || ot.Name != ((IrClassType)lent.Type).Name)
+        {
+            Refuse($"needs as its second argument the `{lent.Name}` given to `{wv.Name}`, which nothing else owns");
+            return;
+        }
+        if (window.Index is not null)
+        {
+            Forget(window);
+            window = _slots[wv.Name];
+        }
+        Line($"{Names.ClassModule(decl.Name)}.{Names.ClassRestore(decl.Name)} {window.Binder} {owner.Binder};");
+        foreach (var alias in _slots.Values.Where(sl => sl.Binder == window.Binder).ToArray())
+            _slots[alias.Name] = alias with { Kind = SlotKind.Value, Index = null, Given = "Pal.Restore" };
+        _objectLocals.RemoveAll(l => l.Binder == window.Binder);
+        foreach (var alias in _slots.Values.Where(sl => sl.Binder == owner.Binder).ToArray())
+        {
+            var back = alias with { Kind = SlotKind.Object, Given = null, Index = null };
+            _slots[alias.Name] = back;
+            if (!_params.ContainsKey(alias.Name) && alias.Name == ov.Name) _objectLocals.Add(back);
+        }
     }
 
     /// <summary>
@@ -6327,10 +6391,13 @@ public sealed class CodeEmitter(
 
             // R4.9c, R4.12b. The call took this reference's invariant with it.
             case IrVar v when _slots.TryGetValue(v.Name, out var given) && given.Given is { } to:
-                diagnostics.Error("PALCS0550", v.Loc,
-                    $"`{v.Name}` cannot be used after it is passed to `{to}`, which takes " +
-                    "ownership of it (R4.9c). What `" + v.Name + "` owned is now part of " +
-                    "what that call produced: use the result instead.");
+                diagnostics.Error("PALCS0550", v.Loc, to == "Pal.Restore"
+                    // R9.24. A window ends when its owner is given back.
+                    ? $"`{v.Name}` cannot be used after `Pal.Restore` gives back the owner it " +
+                      "was lent (R9.24): the window has ended. Lend the owner again for a new one."
+                    : $"`{v.Name}` cannot be used after it is passed to `{to}`, which takes " +
+                      "ownership of it (R4.9c). What `" + v.Name + "` owned is now part of " +
+                      "what that call produced: use the result instead.");
                 return "()";
 
             // R9.16. The cast moved this reference's invariant onto the derived name.
@@ -6755,16 +6822,16 @@ public sealed class CodeEmitter(
                 {
                     Line($"assert ({Inv(oc)} {obj.Binder} {obj.PermArg}{obj.PreModel});");
                     OpenReceiver(obj);
-                    Line($"let {t} = B.op_Bang {obj.NonNull};");
+                    Line($"let {t} = B.op_Bang {Cell(obj.Type, obj.NonNull)};");
                     CloseObject(_method!, obj);
                     return $"{t}.{Names.ClassProjection(oc.Name, f.Field)}";
                 }
                 if (f.Peer && ov.Name != Names.This && !obj.Open && !_objects.Any(o => o.Name == ov.Name) && !_peerOpen.Contains(ov.Name))
                 {
-                    PeerOpen(obj, oc, () => Line($"let {t} = B.op_Bang {obj.NonNull};"));
+                    PeerOpen(obj, oc, () => Line($"let {t} = B.op_Bang {Cell(obj.Type, obj.NonNull)};"));
                     return $"{t}.{Names.ClassProjection(oc.Name, f.Field)}";
                 }
-                Line($"let {t} = B.op_Bang {obj.NonNull};");
+                Line($"let {t} = B.op_Bang {Cell(obj.Type, obj.NonNull)};");
                 return $"{t}.{Names.ClassProjection(oc.Name, f.Field)}";
             }
 
@@ -7692,6 +7759,12 @@ public sealed class CodeEmitter(
         IrPrim p when p.IsMachineInt => $"(fun (x y: {Types.Machine(p.Kind)}) -> {Types.Module(p.Kind)}.lte x y)",
         _ => "(fun _ _ -> true)",
     };
+
+    /// <summary>R9.24. The box holding the record of an object of type <paramref name="t"/>.</summary>
+    private string Cell(IrType? t, string reference) =>
+        t is IrClassType k && classes is not null && classes.TryGetValue(k.Name, out var d)
+            ? PulseEmitter.Cell(d, reference)
+            : reference;
 
     private static string Atom(string term) =>
         term.Contains(' ') && !term.StartsWith('(') ? $"({term})" : term;

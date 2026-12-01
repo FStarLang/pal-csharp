@@ -939,6 +939,15 @@ public sealed class MethodPlan
         var unconditional = method.Ensures.Take(method.UnconditionalEnsures)
             .Where(e => !IsResource(e))
             .Select(e => _spec.AsProp(_spec.Emit(e, post))).ToImmutableArray();
+        // R9.24. A lent window's reference names the owner it was given, so the lender
+        // can be given it back.
+        if (method.IsConstructor && method.ReturnType is IrClassType lentWindow &&
+            hierarchy?.Lent(lentWindow.Name) is { } lentField && method.Body is not null &&
+            Passes.Check.Statements(method.Body).OfType<IrAssign>().Select(a => a is
+                    { Target: IrField { Receiver: IrVar { Name: Names.This } } f, Value: IrVar v } && f.Field == lentField.Name
+                    ? v.Name : null).FirstOrDefault(n => n is not null) is { } lender)
+            unconditional = unconditional.Add($"{Names.Result}.{Names.ClassModule(lentWindow.Name)}." +
+                $"{Names.LentOwner(lentField.Name)} == {Names.Local(lender)}");
         var postConjuncts = method.Ensures.Skip(method.UnconditionalEnsures).Where(e => !IsResource(e))
             .Select(e => _spec.AsProp(_spec.Emit(e, post)))
             .Concat(method.Preserves.Where(e => !IsResource(e))

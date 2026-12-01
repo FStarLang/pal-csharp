@@ -552,6 +552,11 @@ public sealed class PulseEmitter(DiagnosticBag diagnostics)
                 IrClass cl =>
                 [
                     new Provenance(Names.ClassRaw(cl.Name), decl.Loc),
+                    // R9.24. A lent window's reference record and the restore ending it.
+                    .. cl.Lent is { } lent
+                        ? new[] { new Provenance(Names.ClassLentRef(cl.Name), lent.Loc),
+                                  new Provenance(Names.ClassRestore(cl.Name), lent.Loc) }
+                        : [],
                     new Provenance(Names.ClassType(cl.Name), decl.Loc),
                     new Provenance(Names.ClassModelPred(cl.Name), decl.Loc),
                     new Provenance(Names.ClassModel(cl.Name), decl.Loc),
@@ -1733,6 +1738,10 @@ public sealed class PulseEmitter(DiagnosticBag diagnostics)
             ? _spec.Math(modelBody, repScope)
             : _spec.Emit(modelBody, repScope).Text;
         var conjuncts = new List<string>();
+        // R9.24. The record's owner is the one the reference names, so it is known from
+        // the reference alone, through any call the reference is passed to.
+        if (c.Lent is { } lentField)
+            conjuncts.Add($"r.{Names.Field(lentField.Name)} == this.{Names.LentOwner(lentField.Name)}");
         // A non-fractional user resource is owned whole. In particular a
         // fractional owner must not silently grant full mutable child ownership.
         if (c.Invariants.Where(IsSpatial).Any(i => !BindsPermission(i)))
@@ -1796,8 +1805,19 @@ public sealed class PulseEmitter(DiagnosticBag diagnostics)
 
         // R3.8: a CLR object reference is a `Box.box` of the representation. `Box` is the
         // sound heap cell (F14); `Reference.alloc` is marked unsound and never emitted.
-        sb.AppendLine($"let {Names.ClassType(c.Name)}{tb.Explicit} = " +
-                      $"B.box {tb.App(Names.ClassRaw(c.Name))}");
+        if (c.Lent is { } lent)
+        {
+            // R9.24. A lent window's reference is immutable: the owner it was lent and the
+            // cell holding its record.
+            sb.AppendLine($"noeq type {Names.ClassLentRef(c.Name)}{tb.Explicit} = {{");
+            sb.AppendLine($"  {Names.LentOwner(lent.Name)}: {Types.Render(lent.Type)};");
+            sb.AppendLine($"  {Names.LentCell}: B.box {tb.App(Names.ClassRaw(c.Name))};");
+            sb.AppendLine("}");
+            sb.AppendLine($"let {Names.ClassType(c.Name)}{tb.Explicit} = {tb.App(Names.ClassLentRef(c.Name))}");
+        }
+        else
+            sb.AppendLine($"let {Names.ClassType(c.Name)}{tb.Explicit} = " +
+                          $"B.box {tb.App(Names.ClassRaw(c.Name))}");
         sb.AppendLine($"instance {Names.ClassType(c.Name)}__equality{tb.Implicit} : " +
                       $"Pulse.Lib.CSharp.EqualityModel.has_equality {tb.App(Names.ClassType(c.Name))} = " +
                       $"Pulse.Lib.CSharp.EqualityModel.opaque_equality {tb.App(Names.ClassType(c.Name))}");
@@ -1826,9 +1846,10 @@ public sealed class PulseEmitter(DiagnosticBag diagnostics)
             $"({Names.SubModel(f.Name)}: {SubModelType(f.Type)})"));
         existentials.AddRange(regions.Select(k =>
             $"({Frontend.Region.HeapBinder(k.Name)}: {Frontend.Region.Module}.heap {RegionRaw(k)})"));
+        var cell = Cell(c, "this");
         void Body()
         {
-            sb.AppendLine("    B.pts_to this #p r **");
+            sb.AppendLine($"    B.pts_to {cell} #p r **");
             // R27.4. The owner holds the whole region, at the fraction it is itself held at.
             foreach (var k in regions)
                 sb.AppendLine($"    {RegionAt(k, "p", Frontend.Region.HeapBinder(k.Name))} **");
@@ -2003,6 +2024,7 @@ public sealed class PulseEmitter(DiagnosticBag diagnostics)
         // owner of a region is held whole and has no share or gather.
         // R27.58. So is an owner of one, through the object that holds the heap.
         if (Shareable(c)) EmitShareAndGather(sb, c, arrays, objects);
+        if (c.Lent is { } lentOwner) EmitLentRestore(sb, c, lentOwner, conjuncts, spatial.Count > 0);
 
         // R3.9c: each [Spec] member is a pure function of the model, never of the
         // representation — a caller holds only the model, so an observation it cannot
@@ -2021,6 +2043,44 @@ public sealed class PulseEmitter(DiagnosticBag diagnostics)
         }
 
         return new EmittedModule(Names.ClassModule(c.Name), sb.ToString());
+    }
+
+    /// <summary>
+    /// R9.24. Ending a lend. The window's invariant holds the owner at the record's field,
+    /// and the record's field is the owner the reference names; so the owner is given
+    /// back at the model the window last had of it, with every fact the invariant stated.
+    /// The cell is all that is left, and a collected language reclaims it.
+    /// </summary>
+    private void EmitLentRestore(StringBuilder sb, IrClass c, IrFieldDecl lent, List<string> conjuncts, bool spatial)
+    {
+        if (spatial)
+        {
+            diagnostics.Error("PALCS0867", lent.Loc,
+                $"`[Lent]` on `{c.Name}` is not translated here: its invariant owns a resource " +
+                "the window would keep (doc/translation.md R9.24).");
+            return;
+        }
+        var tb = TypeBinders.Of(c);
+        var inv = Names.ClassInv(c.Name);
+        var field = $"r.{Names.Field(lent.Name)}";
+        var cell = Cell(c, "this");
+        var sub = Names.SubModel(lent.Name);
+        sb.AppendLine();
+        sb.AppendLine($"ghost fn {Names.ClassRestore(c.Name)}{tb.Implicit} " +
+                      $"(this: {tb.App(Names.ClassType(c.Name))}) (owner: {Types.Render(lent.Type)}) " +
+                      $"(#m: {tb.App(Names.ClassModel(c.Name))})");
+        sb.AppendLine($"  requires {inv} this m ** pure (this.{Names.LentOwner(lent.Name)} == owner)");
+        // The record is named only by pure facts, so it is quantified inside the `pure`.
+        sb.AppendLine($"  ensures exists* ({sub}: {SubModelType(lent.Type)}).");
+        sb.AppendLine($"    {SubInvApp(lent.Type, "owner", "1.0R", sub)} **");
+        sb.AppendLine($"    pure (exists (r: {tb.App(Names.ClassRaw(c.Name))}). {SpecEmitter.Conjunction(conjuncts)})");
+        sb.AppendLine("{");
+        sb.AppendLine($"  unfold ({inv} this m);");
+        sb.AppendLine($"  with r. assert (B.pts_to {cell} r);");
+        sb.AppendLine($"  with {sub}. assert ({SubInvApp(lent.Type, field, "1.0R", sub)});");
+        sb.AppendLine($"  rewrite ({SubInvApp(lent.Type, field, "1.0R", sub)}) as ({SubInvApp(lent.Type, "owner", "1.0R", sub)});");
+        sb.AppendLine($"  drop_ (B.pts_to {cell} r);");
+        sb.AppendLine("}");
     }
 
     /// <summary>
@@ -2065,6 +2125,7 @@ public sealed class PulseEmitter(DiagnosticBag diagnostics)
         var spatial = c.Invariants.Where(IsSpatial).ToList();
 
         // -- share -----------------------------------------------------------
+        var cell = Cell(c, "this");
         sb.AppendLine();
         sb.AppendLine($"ghost fn {Names.ClassInvShare(c.Name)}{tb.Implicit} (this: {ty}) " +
                       $"(#p: perm) (#m: {model})");
@@ -2072,14 +2133,14 @@ public sealed class PulseEmitter(DiagnosticBag diagnostics)
         sb.AppendLine($"  ensures {inv} this #{half} m ** {inv} this #{half} m");
         sb.AppendLine("{");
         sb.AppendLine($"  unfold ({inv} this #p m);");
-        sb.AppendLine("  with r. assert (B.pts_to this #p r);");
+        sb.AppendLine($"  with r. assert (B.pts_to {cell} #p r);");
         foreach (var f in arrays)
             sb.AppendLine($"  with {Names.Contents(f.Name)}. assert " +
                           $"({ArrayPts(f)} r.{Names.Field(f.Name)} #p {Names.Contents(f.Name)});");
         foreach (var f in objects)
             sb.AppendLine($"  with {Names.SubModel(f.Name)}. assert " +
                           $"({SubInvApp(f.Type, $"r.{Names.Field(f.Name)}", "p", Names.SubModel(f.Name))});");
-        sb.AppendLine("  B.share this;");
+        sb.AppendLine($"  B.share {cell};");
         foreach (var f in arrays)
             sb.AppendLine($"  {ArrayMod(f)}share r.{Names.Field(f.Name)};");
         foreach (var f in objects)
@@ -2113,7 +2174,7 @@ public sealed class PulseEmitter(DiagnosticBag diagnostics)
         sb.AppendLine($"  ensures {inv} this #(p +. q) m ** pure (m == alt_m)");
         sb.AppendLine("{");
         sb.AppendLine($"  unfold ({inv} this #p m);");
-        sb.AppendLine("  with r. assert (B.pts_to this #p r);");
+        sb.AppendLine($"  with r. assert (B.pts_to {cell} #p r);");
         foreach (var f in arrays)
             sb.AppendLine($"  with {Names.Contents(f.Name)}. assert " +
                           $"({ArrayPts(f)} r.{Names.Field(f.Name)} #p {Names.Contents(f.Name)});");
@@ -2121,7 +2182,7 @@ public sealed class PulseEmitter(DiagnosticBag diagnostics)
             sb.AppendLine($"  with {Names.SubModel(f.Name)}. assert " +
                           $"({SubInvApp(f.Type, $"r.{Names.Field(f.Name)}", "p", Names.SubModel(f.Name))});");
         sb.AppendLine($"  unfold ({inv} this #q alt_m);");
-        sb.AppendLine("  with alt_r. assert (B.pts_to this #q alt_r);");
+        sb.AppendLine($"  with alt_r. assert (B.pts_to {cell} #q alt_r);");
         foreach (var f in arrays)
             sb.AppendLine($"  with {Names.Alt(Names.Contents(f.Name))}. assert " +
                           $"({ArrayPts(f)} alt_r.{Names.Field(f.Name)} #q {Names.Alt(Names.Contents(f.Name))});");
@@ -2136,9 +2197,9 @@ public sealed class PulseEmitter(DiagnosticBag diagnostics)
         // name would fail against a resource that is provably the same thing. Renaming
         // first leaves exactly one candidate for every existential, and then nothing can
         // be ambiguous.
-        sb.AppendLine("  B.pts_to_injective_eq this;");
+        sb.AppendLine($"  B.pts_to_injective_eq {cell};");
         sb.AppendLine("  assert (pure (r == alt_r));");
-        sb.AppendLine("  rewrite (B.pts_to this #q alt_r) as (B.pts_to this #q r);");
+        sb.AppendLine($"  rewrite (B.pts_to {cell} #q alt_r) as (B.pts_to {cell} #q r);");
         foreach (var f in arrays)
         {
             var alt = Names.Alt(Names.Contents(f.Name));
@@ -2151,7 +2212,7 @@ public sealed class PulseEmitter(DiagnosticBag diagnostics)
             sb.AppendLine($"  rewrite ({SubInvApp(f.Type, $"alt_r.{Names.Field(f.Name)}", "q", alt)})");
             sb.AppendLine($"       as ({SubInvApp(f.Type, $"r.{Names.Field(f.Name)}", "q", alt)});");
         }
-        sb.AppendLine("  B.gather this;");
+        sb.AppendLine($"  B.gather {cell};");
         foreach (var f in arrays)
             sb.AppendLine(f.IsNullableArray
                 ? $"  NA.gather r.{Names.Field(f.Name)} #{Names.Contents(f.Name)} " +
@@ -2191,6 +2252,13 @@ public sealed class PulseEmitter(DiagnosticBag diagnostics)
     /// <c>assert</c> before a <c>fold</c> has to name so the prover can solve the
     /// invariant's existentials against a context that holds two candidates for each.
     /// </summary>
+    /// <summary>
+    /// R9.24. The box holding an object's record: the reference itself, or for a lent
+    /// window the cell its reference carries.
+    /// </summary>
+    internal static string Cell(IrClass c, string reference) =>
+        c.Lent is null ? reference : $"{reference}.{Names.ClassModule(c.Name)}.{Names.LentCell}";
+
     /// <summary>R24.7. The resource an array field is owned through.</summary>
     public static string ArrayPts(IrFieldDecl f) => f.IsNullableArray ? "NA.pts_to" : "A.pts_to";
 
@@ -2201,7 +2269,7 @@ public sealed class PulseEmitter(DiagnosticBag diagnostics)
         IrClass c, ImmutableArray<IrFieldDecl> arrays, ImmutableArray<IrFieldDecl> objects,
         string perm, string record, Func<string, string> contents, Func<string, string> submodel)
     {
-        var parts = new List<string> { $"B.pts_to this #{perm} {record}" };
+        var parts = new List<string> { $"B.pts_to {Cell(c, "this")} #{perm} {record}" };
         parts.AddRange(arrays.Select(f =>
             $"{ArrayPts(f)} {record}.{Names.Field(f.Name)} #{perm} {contents(f.Name)}"));
         parts.AddRange(objects.Select(f =>

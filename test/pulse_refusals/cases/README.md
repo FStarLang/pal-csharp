@@ -62,6 +62,7 @@ a third of it.
 | `AliasedObjects` | The same, for objects. |
 | `FracMutates` | A write needs full ownership, which `[Frac]` does not grant. |
 | `BorrowNotReturned` | A span's borrow is given back before the parent is spoken about again. |
+| `LentWrongOwner` | A lent window gives back the owner it was lent, and no other. |
 
 ## Objects and inheritance
 

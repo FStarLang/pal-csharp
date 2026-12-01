@@ -365,7 +365,19 @@ chosen design:
   clearing a cache that may be stale, never by assumption.
 
 Negative cases: re-lending a stale cache, and using the owner while it is lent.
-The emitter has not yet been changed to follow this design.
+
+Done since: the emitter follows this design (`translation.md`, R9.24). A
+`[Lent] readonly` field makes the class's reference the record `{lent_f;
+lent_cell}`, and `Pal.Restore(w, s)` gives `s` back at the window's model.
+`Lend` and `LendTwice` in `test/borrowed_dispatch` lend a `Plain` to a
+`Cached`, run the shared `Update` on it, and read the owner back. The
+negatives are:
+- a wrong owner, which F* refuses (`pulse_refusals/LentWrongOwner`);
+- using the owner while it is lent, and using the window after restore
+  (PALCS0550);
+- shapes that are not supported (PALCS0867).
+
+Re-lending the same window is deferred: build a new window instead.
 
 Done since: a leaf stays usable after it is passed at its base type
 (`translation.md`, R9.23). A parameter of an `abstract` class, on a method with

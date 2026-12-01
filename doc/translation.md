@@ -3954,6 +3954,53 @@ the recovered reference, which `from_B` proves equal to the original, so the lea
 usable again; before this rule, PALCS0548 refused that next use. The tests are
 `WindowAgain`, `Twice` and `Fresh` in `test/borrowed_dispatch/Window.cs`.
 
+**R9.24 — A `[Lent]` field makes its object a window onto an owner it gives back.** A
+`sealed` class may mark one `readonly` field of a non-null, owned (non-`[Plain]`) class
+`[Lent]`. The constructor takes the owner, as R4.9c already says. What the rule adds is
+that `Pal.Restore(w, s)` ends the window and gives `s` back to the caller. `s` comes back at
+the model the window last had of it, so a lender sees every change made through the window.
+
+The window's reference is an immutable record that holds the owner and a cell:
+
+```fstar
+noeq type class_C__lent = { lent_f: F; lent_cell: B.box class_C__raw }
+let class_C = class_C__lent
+```
+
+The raw record still has `fld_f`. The invariant owns `B.pts_to this.lent_cell r` and
+`F.inv r.fld_f`, and states `r.fld_f == this.lent_f`. The constructor allocates the cell
+and builds the reference. Its postcondition also states `var_result.lent_f == var_p`, where
+`p` is the parameter assigned to the field.
+
+That equation is about two values and not about the heap. It is the reason a window can be
+handed to anything. Every call keeps a reference value as it was: R4.9c for an owned leaf,
+and R9.23's index plus R9.16's cast back for a base-typed parameter. So no contract has to
+mention the lend, and `Update(Store<T> s, …)` is called on a `Cached` window unchanged.
+
+`Pal.Restore(w, s)` emits `class_C__restore w s`. It is a ghost function, checked like any
+other:
+- it requires `inv w m ** pure (w.lent_f == s)`;
+- it ensures `exists* model_f. F.inv s model_f ** pure (exists r. invariant conjuncts)`.
+
+The window's own cell is dropped, which is reclamation in a collected language. After the
+call, `w` is unusable (PALCS0550), and `s` is the caller's again. If the owner named is not
+the one the window was lent, F* refuses the restore (`test/pulse_refusals/cases/LentWrongOwner.cs`).
+
+PALCS0867 refuses the shapes this does not cover:
+- more than one lent field, or one that is not `readonly`;
+- a lent field that is nullable or `[Plain]`;
+- a class that is not `sealed`, or that is `[Plain]`, `[Region]` or `[Open]`;
+- any other field that owns an array or an object;
+- a spatial invariant;
+- a constructor that does not assign the field from a parameter among plain field
+  initialisations;
+- a `Pal.Restore` whose window is not a lent local the method owns whole, or whose owner
+  argument is not a moved local of the lent type.
+
+Lending again with the same window is not provided. Make a new one. The Pulse study is
+`test/pulse_facts/LentWindowFacts.fst`. The tests are `Lend` and `LendTwice` in
+`test/borrowed_dispatch/Window.cs`, and the `Lent*` cases in `test/diagnostics`.
+
 ### 9.12 Status
 
 
