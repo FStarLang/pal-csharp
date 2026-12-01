@@ -1,4 +1,5 @@
 using PalLang;
+using System;
 
 namespace PalCSharp.Tests;
 
@@ -32,10 +33,34 @@ public sealed class ArrayCell<Element, Stamp> : Slot<Element, Stamp>
 public static class LaterClient
 {
     [Ensures("Result.Length == 1 && Pal.Same(Pal.Contents(Result)[0], value)")]
+    public static T[] Inherit<T, Tag>(T value)
+    {
+        InheritedCell<T, Tag> cell = new LaterInherited<T, Tag>(value);
+        T read = InheritedClients.Read(cell);
+        Pal.Assert(Pal.Same(read, value));
+        return cell.Snapshot();
+    }
+
+    [Ensures("Result.Length == 1 && Pal.Same(Pal.Contents(Result)[0], value)")]
     public static T[] Snapshot<T, Tag>(T value)
     {
         DefaultSlot<T, Tag> cell = new LaterDefaultLeaf<T, Tag>(value);
         return DefaultClients.Snapshot(cell);
+    }
+
+    [Invariant("ready")]
+    public sealed class LaterInherited<Element, Stamp> : InheritedCell<Element, Stamp>
+    {
+        private bool ready;
+
+        [Ensures("Pal.Same(@this.Item, value)")]
+        public LaterInherited(Element value) : base(value) { ready = true; }
+
+        public override Element Read()
+        {
+            if (!ready) throw new InvalidOperationException();
+            return base.Read();
+        }
     }
 
     [Ensures("Result == oldValue")]

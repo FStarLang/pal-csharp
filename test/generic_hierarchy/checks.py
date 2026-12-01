@@ -9,6 +9,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 SOURCE = (HERE / "Cells.cs").read_text()
 RESOURCES = (HERE / "Resources.cs").read_text()
+INHERITED = (HERE / "Inherited.cs").read_text()
+CONSTRUCTION = (HERE / "Construction.cs").read_text()
 
 for module in ("Class_ArraySlot", "Func_ArraySlotClients_Snapshot",
                "Class_DefaultSlot", "Func_DefaultClients_Snapshot",
@@ -57,6 +59,11 @@ cases = [
      "Func_ArrayLeaf_MakeToken", False, None),
     ("WrongRefUpdate", replace_once("value = old;", "value = stored;", RESOURCES),
      "Func_ArrayLeaf_SwapRef", False, None),
+    ("BrokenInvariantAtSelfCall", replace_once(
+        "return base.Replace(value);", "ready = false;\n        return base.Replace(value);", INHERITED),
+     "Func_InheritedChild_Replace", False, None),
+    ("WrongConstructorInitialization", replace_once("private int tag = 7;", "private int tag = 9;", CONSTRUCTION),
+     "Func_ConstructionLeaf__ctor", False, None),
 ]
 for label, text, module, positive, diagnostic in cases:
     with tempfile.TemporaryDirectory(prefix="dispatch-", dir=HERE / "obj") as work:

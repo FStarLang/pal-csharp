@@ -13567,9 +13567,8 @@ binder: the public model may be a generic value obtained from ghost array
 contents, not an executable value that can be materialized.
 
 A referenced source-declared abstract class with an abstract hierarchy IR
-declaration may acquire new subclasses in a later unit. R36.7's refusal remains
-for referenced concrete/exact representations; an abstract half synthesized
-from a concrete source class does not qualify for this exception. No already
+declaration may acquire new subclasses in a later unit. R40.13 extends this to
+exported open-class templates, but not exact-only representations. No already
 verified base client is specialized or re-emitted for the new leaf.
 
 `test/generic_hierarchy` checks direct, renamed/reordered, closed-generic, and
@@ -13581,9 +13580,9 @@ old value, a false client assertion, and a stronger override precondition.
 unit and calls the existing generic client. These are value slots with private
 resource-bearing representations, not yet resource-bearing slot signatures.
 Higher-rank method-generic virtual slots remain refused with `PALCS0545`.
-Inheriting bodies from a generic concrete base remains refused with `PALCS0581`
-until M3 supplies body substitution and virtual self-call checking. This does
-not prevent constructing a generic open class's own generated leaf.
+R40.13 adds inherited generic bodies and self-call checking. Constructing a
+generic open class's own generated leaf does not require inherited-body
+specialization.
 
 ### R40.9. One contract plan for array-bearing slots
 
@@ -13668,3 +13667,54 @@ generic allocation with precise contents, reordered/extra parameters, closed
 instantiations, intermediate forwarding, open constructors, and throwing slots.
 Negative controls reject a default-filled snapshot where the stored value is
 promised; interface checks prevent implementation evidence leaking to clients.
+
+### R40.13. Inherited bodies and selected base implementations
+
+Open-class flattening substitutes body types, local types, call arguments, and
+inherited invariants using the constructed base edge. Receiver parameters use
+the derived class's parameter order, not the base's order with a renamed head.
+Base constructor parameters and locals are alpha-renamed before their bodies
+are incorporated, so a base argument does not shadow a derived parameter.
+
+Within a concrete implementation, calls on `this` bind to that actual leaf's
+implementation. A base-qualified call is distinct IR: it selects a copy of the
+named base body on the same receiver. That copy's virtual self-calls still bind
+to the actual leaf. These are source-body copies, retaining source locations,
+not new executable algorithms or alternative contracts.
+
+The old R4.10c mixed field/self-call refusal is replaced by checked invariant
+closing and reopening at the call. A mutating close names its projected model
+at the instantiated base model type before calling; reopening recovers the
+private model from the returned view. A false intermediate invariant is a proof
+failure, not assumed valid.
+
+The abstract half retains its original open-class representation/body template.
+Referenced-unit reconstruction carries this metadata, permitting later-unit
+extension when that template exists. An exact-only representation has no such
+template and remains ineligible.
+
+`Inherited.cs` checks read-only and mutating calls, selected base bodies,
+reordered/closed instantiations, inherited generic array allocation, and
+constructor parameter shadowing. A later-unit leaf reuses the original generic
+client. CLR results and reference identity are checked alongside the emitted
+call targets; a negative proof control breaks the invariant before a self-call.
+`Construction.cs` extends the existing allocate-first constructor path to an
+open class's implementation leaf. Calls execute on that same allocated object,
+using the checked receiver bracket; the completed object is upcast on return.
+The dictionaries needed to initialize generic fields at their CLR defaults
+are propagated only when that constructor path is used.
+
+Derived instance field initializers execute before the selected base
+constructor body, while a `this(...)` chain initializes fields only at its
+terminal constructor. A negative control changes a derived initializer to a
+value violating the invariant observed by a base-constructor virtual call.
+Constructor-time calls must establish the receiver invariant just like other
+calls; no weaker partial-object contract is assumed. Arbitrary casts of an
+unknown dynamic implementation remain a separate pending gate.
+
+Constructor-chain calls have explicit IR metadata, so an ordinary allocation
+statement is not mistaken for `base(...)` or `this(...)`. Implicit parameterless
+base calls are included. A constructor self-call before initialization of a
+non-null array/comparer field is refused: the allocate-first path's temporary
+stand-in must not be observed as though it were the CLR's null value.
+`ConstructorCallBeforeArrayInit.cs` pins that refusal.

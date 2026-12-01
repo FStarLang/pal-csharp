@@ -271,25 +271,6 @@ public sealed class CodeEmitter(
             _closedGhostOwner = ghostOwner;
             _objects = [];
         }
-        else if (_objects is [{ ViewBase: not null }] && SelfCall(method) is { } selfCall)
-        {
-            // R4.10c, the other half. The bracket has one shape, and the two demands are
-            // opposite: a field access needs the invariant *unfolded* and a call on `this`
-            // needs it *folded*, because that is what the callee's contract asks for.
-            // Closing the bracket around the call would be a proof step the emitter
-            // invented — R4.11a's fold has to hold of the state at the fold point, and a
-            // mutator's intermediate state is exactly where it does not (R3.10's `Shift`).
-            // So this is refused, not approximated; before it was emitted, ill-typed, with
-            // no diagnostic at all.
-            diagnostics.Error("PALCS0597", selfCall.Loc,
-                $"`{Unqualify(method.Name, method.DeclaringClass)}` reads a field of " +
-                $"`{method.DeclaringClass}` and also calls " +
-                $"`{Unqualify(selfCall.Callee, method.DeclaringClass)}` on the same object. " +
-                "The field access needs the invariant " +
-                "unfolded and the call needs it folded (doc/translation.md R4.10c), and one " +
-                "body cannot have it both ways. Read the field through the method, or inline " +
-                "the callee.");
-        }
 
         // R27.50. Two objects of one class held whole are two objects: said once, on entry,
         // where each is still held as the contract hands it over.
@@ -516,6 +497,19 @@ public sealed class CodeEmitter(
 
             case IrReturn ret:
             {
+                if (method.IsConstructor && method.ConstructsLeaf is not null &&
+                    ret.Value is IrVar { Name: Names.This } &&
+                    _slots.TryGetValue(Names.This, out var constructed) &&
+                    constructed.Type is IrClassType concrete && method.ReturnType is IrClassType declared)
+                {
+                    CloseObjects(method, plan, constructed.Binder);
+                    var result = Fresh();
+                    if (UpcastChain(concrete, constructed.Binder, null, null, declared, Names.This, result)
+                        is { Index: not null } indexed)
+                        Line($"{Names.ClassModule(declared.Name)}.{Names.ClassForgetImpl(declared.Name)} {result} {indexed.Index};");
+                    Line(result);
+                    return;
+                }
                 // The value is computed *before* the closing `fold`, because computing it
                 // may read a field and so needs the representation still open; it is
                 // let-bound so that the `fold` can be interposed between the read and the
@@ -738,7 +732,7 @@ public sealed class CodeEmitter(
         // there is nothing between the call and the return -- R9.15d, and the same shape
         // any method returning a class has.
         var statements = method.Body is IrBlock b ? b.Statements : [method.Body!];
-        if (statements is [IrExprStmt { Expr: IrCall chained }, ..])
+        if (statements is [IrExprStmt { Expr: IrCall { ConstructorChain: true } chained }, ..])
         {
             if (statements.Length > 1)
             {
@@ -753,8 +747,7 @@ public sealed class CodeEmitter(
         // object is allocated with every field at its default, and the body is then an
         // ordinary method body over the open representation. R24.7: so does one over a
         // class with a nullable array field, whose `null` the open path knows how to own.
-        if (alloc.Name == built.Name && decl.Recursion is null &&
-            (statements.Any(st => !IsInitialiser(st)) || decl.Fields.Any(f => f.IsNullableArray)))
+        if (RequiresOpenConstruction(decl, method.Body))
         {
             ConstructOpen(method, decl, alloc, statements);
             return;
@@ -861,10 +854,26 @@ public sealed class CodeEmitter(
     }
 
 
-    private static bool IsInitialiser(IrStmt stmt) => stmt is
-        IrAssign { Target: IrField { Receiver: IrVar { Name: Names.This } } } or
-        IrLocalDecl { Init: not null } or
-        IrBlock { Statements.IsEmpty: true };
+    internal static bool RequiresOpenConstruction(IrClass declaration, IrStmt? body)
+    {
+        if (declaration.Recursion is not null) return false;
+        if (declaration.Fields.Any(f => f.IsNullableArray)) return true;
+        var initialized = false;
+        foreach (var statement in body is IrBlock block ? block.Statements : body is null ? [] : [body])
+        {
+            if (statement is IrAssign { Target: IrField { Receiver: IrVar { Name: Names.This } } } assignment)
+            {
+                if (Check.Subexpressions(assignment.Value).Any(e => e is IrVar { Name: Names.This })) return true;
+                initialized = true;
+            }
+            else if (statement is IrLocalDecl { Init: not null } local && !initialized &&
+                     !Check.Subexpressions(local.Init).Any(e => e is IrVar { Name: Names.This }))
+                continue;
+            else if (statement is not IrBlock { Statements.IsEmpty: true })
+                return true;
+        }
+        return false;
+    }
 
     /// <summary>
     /// R22.9. The constructor of C#'s own semantics: allocate with every field at its
@@ -1063,6 +1072,20 @@ public sealed class CodeEmitter(
             diagnostics.Unsupported(method.Loc, "A `return` in a constructor");
             return;
         }
+        var standIns = decl.Fields.Where(f => f.Type is IrArrayType && !f.IsNullableArray ||
+            f.Type is IrUserSpecType type && Frontend.Sorted.IsComparer(type)).Select(f => f.Name).ToArray();
+        if (standIns.Length > 0)
+            for (var i = 0; i < statements.Length; i++)
+                if (Check.Statements(statements[i]).SelectMany(Check.Expressions).SelectMany(Check.Subexpressions)
+                    .Any(e => e is IrCall { HasReceiver: true, Args: [IrVar { Name: Names.This }, ..] }) &&
+                    Assigned(statements.Take(i)) is { } initialized && standIns.Any(f => !initialized.Contains(f)))
+                {
+                    diagnostics.Unsupported(statements[i].Loc,
+                        "A constructor call on `this` before its non-null resource fields are initialized",
+                        "The allocate-first representation uses temporary stand-ins for these fields; " +
+                        "a call must not observe them in place of CLR null values.");
+                    return;
+                }
         // A user-bound pure witness may have no default inhabitant. Use its
         // explicit, effect-free leading initialization rather than fabricating one.
         // These initializers cannot observe this object before allocation.
@@ -2386,18 +2409,6 @@ public sealed class CodeEmitter(
             ? name[(klass.Length + 1)..]
             : name;
 
-    /// <summary>
-    /// R4.10c. A call on the receiver from inside one of its own methods, if there is one.
-    /// </summary>
-    private static IrCall? SelfCall(IrMethod method) =>
-        method.Body is null ? null
-        : Check.Statements(method.Body)
-            .SelectMany(Check.Expressions)
-            .SelectMany(Check.Subexpressions)
-            .OfType<IrCall>()
-            .FirstOrDefault(c => c is { HasReceiver: true, Args: [IrVar { Name: var n }, ..] }
-                                 && n == Names.This);
-
     private static string Unfold(Slot obj) => obj.Heaps.IsEmpty
         ? $"unfold {Inv((IrClassType)obj.Type)} {obj.Binder} {obj.PermArg}{obj.PreModel}"
         : $"unfold {InvHeap((IrClassType)obj.Type)} {obj.Binder} {obj.PermArg}{obj.PreModel} " +
@@ -2801,6 +2812,20 @@ public sealed class CodeEmitter(
     private void Reopen(Slot self, ImmutableArray<IrClassType>? heaps)
     {
         var klass = (IrClassType)self.Type;
+        if (self.ViewBase is { } basis)
+        {
+            var model = self.PreModel!;
+            var view = $"{Names.ClassModule(klass.Name)}.{Names.ClassAsBase(klass.Name, basis)}";
+            if (self.PostModel != self.PreModel)
+            {
+                model = FreshValue(basis);
+                Line($"with {model}. assert ({view} {self.Binder} {self.PermArg}{model});");
+            }
+            Line($"unfold ({view} {self.Binder} {self.PermArg}{model});");
+            Line($"with {self.OwnModel}. assert ({Inv(klass)} {self.Binder} {self.PermArg}{self.OwnModel});");
+            Line($"unfold ({Inv(klass)} {self.Binder} {self.PermArg}{self.OwnModel});");
+            return;
+        }
         if (heaps is { } regions)
         {
             var m = FreshValue(klass.Name);
@@ -2925,7 +2950,11 @@ public sealed class CodeEmitter(
             var modelType = TypeSubstitution.Apply(decl.ModelType, TypeSubstitution.Bind(decl, klass));
             Line($"let {post} : erased ({Types.Render(modelType)}) = hide ({witness});");
             Line($"fold {Inv(klass)} {obj.Binder} {obj.PermArg}(reveal {post});");
-            CloseView(obj, $"({Names.ClassModule(klass.Name)}.{Names.ClassForget(klass.Name)} (reveal {post}))");
+            var basis = new IrHierarchy(classes.Values).View(klass, obj.ViewBase)!;
+            var baseModel = FreshValue(basis.Name);
+            Line($"let {baseModel} : erased ({Types.Applied($"{Names.ClassModule(basis.Name)}.{Names.ClassModel(basis.Name)}", basis.TypeArguments)}) = " +
+                 $"hide ({Names.ClassModule(klass.Name)}.{Names.ClassForget(klass.Name)} (reveal {post}));");
+            CloseView(obj, $"(reveal {baseModel})");
         }
     }
 
@@ -6989,7 +7018,7 @@ public sealed class CodeEmitter(
         // other -- an invariant that does not hold at the call is Pulse's error, not an
         // assumption -- and the reopening names whatever model the callee left.
         var self = call.HasReceiver && raw.Length > 0 && _windows.Count == 0 && !_receiverClosedForThrow
-            ? _objects.FirstOrDefault(o => o.Binder == raw[0] && o.ViewBase is null)
+            ? _objects.FirstOrDefault(o => o.Binder == raw[0])
             : null;
         // R27.13. The callee's contract may hold the receiver at its heaps, and the caller
         // may hold it the other way: the two forms are converted around the call.
@@ -7039,6 +7068,8 @@ public sealed class CodeEmitter(
         var atModel = self is not null && Pristine && self.PreModel is not null && self.ViewBase is null;
         if (atModel) CloseAtModel(self!, null);
         else if (self is not null) CloseObject(_method!, self);
+        if (self is { ViewBase: null } && owner is null)
+            view = Bracket(call, raw, closedSelf: true);
         // A direct owned-field receiver needs its holder open while the callee
         // borrows the child invariant. This is independent of region conversion.
         var directFieldHolder = call.HasReceiver && call.Args.Length > 0 &&
@@ -7135,6 +7166,7 @@ public sealed class CodeEmitter(
         }
         else if (convert is not null && (closedRecv is not null || fieldRecv))
             Line($"{convert}{(wantsHeap ? Names.ClassOfHeap(recvClass!) : Names.ClassToHeap(recvClass!))} {raw[0]};");
+        Close(view);
         if (self is not null)
         {
             // R27.50. A receiver at its model that the callee took without its heaps is
@@ -7150,7 +7182,6 @@ public sealed class CodeEmitter(
                           (wantsHeap || heapsBack || self.Heaps.IsEmpty)
                 ? (reopenStart, _lines.Count) : null;
         }
-        Close(view);
         // R10.6c. The binder a call produced an object under is the name the context holds
         // that object's invariant under, exactly as for a `new` (R10.2b) or a parameter
         // (R10.6b). Recording it here is what stops R4.13 from re-binding it on the way
@@ -7200,14 +7231,15 @@ public sealed class CodeEmitter(
     /// R9.7. Presents a direct call's receiver at the base model its <c>override</c>'s
     /// contract is written at, and reports what has to be closed afterwards.
     /// </summary>
-    private (Slot Slot, string Class, string Base)? Bracket(IrCall? call, ImmutableArray<string> args)
+    private (Slot Slot, string Class, string Base)? Bracket(IrCall? call, ImmutableArray<string> args,
+        bool closedSelf = false)
     {
         if (call is null || !call.HasReceiver || args.Length == 0) return null;
         if (overrides is null || !overrides.TryGetValue(call.Callee, out var b)) return null;
         if (SlotByBinder(args[0]) is not { } recv) return null;
         // The method's own receiver is already open (R4.10) and already viewed at its base
         // by the signature, so a call on `this` needs neither half of the bracket.
-        if (_objects.Any(o => o.Binder == recv.Binder)) return null;
+        if (recv.ViewBase == b || !closedSelf && _objects.Any(o => o.Binder == recv.Binder)) return null;
         if (recv.Type is not IrClassType k) return null;
 
         var mod = Names.ClassModule(k.Name);
@@ -7219,7 +7251,8 @@ public sealed class CodeEmitter(
         // a model left as an application of `forget` is only known at the derived class's
         // refinement (R9.5), and the base's own observations cannot be unfolded on it.
         var basis = FreshValue(b);
-        Line($"let {basis} : erased ({Names.ClassModule(b)}.{Names.ClassModel(b)}) = " +
+        var parent = new IrHierarchy(classes?.Values ?? []).View(k, b)!;
+        Line($"let {basis} : erased ({Types.Applied($"{Names.ClassModule(b)}.{Names.ClassModel(b)}", parent.TypeArguments)}) = " +
              $"hide ({mod}.{Names.ClassForget(k.Name)} {own});");
         Line($"fold ({mod}.{Names.ClassAsBase(k.Name, b)} {recv.Binder} " +
              $"{recv.PermArg}(reveal {basis}));");

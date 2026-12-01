@@ -2,9 +2,12 @@
 
 Status: M0's standalone foundations and M1's generic value-slot hierarchy
 translation and M2's resource/exception slots are implemented, with the checked
-scope recorded below and in `doc/translation.md` section 40. Inherited-body/self-call
-semantics (M3), borrowed/interface integration (M4), and SortedSet migration
-(M5-M6) remain pending. SortedSet's caller restrictions are not yet removed.
+scope recorded below and in `doc/translation.md` section 40. M3 has checked
+inherited bodies, self/base calls, later-unit concrete inheritance, and
+constructor-time virtual calls at valid receiver states. Its open-world cast
+and remaining inheritance-shape gates remain open.
+Borrowed/interface integration (M4) and SortedSet migration (M5-M6) remain
+pending. SortedSet's caller restrictions are not yet removed.
 
 ## Goal and scope
 
@@ -25,7 +28,7 @@ as coverage gaps, not be hidden in ownership packaging or new predicates.
 Version-collision bugs and conservative size bounds require separate decisions;
 this work must not silently claim to solve them.
 
-## Current implementation and why it falls short
+## Starting implementation and its limitations
 
 - `FrontendPass.InheritContracts` and `HierarchyEmitter` implement the existing
   contract-inheritance/vtable discipline: a leaf implements the base contract
@@ -155,9 +158,9 @@ closed, and intermediate bases plus false-claim controls.
 `test/generic_hierarchy_client` adds an array-backed leaf in a separate unit and
 uses the original generic client without changing that client's proof.
 `test/_hierarchy_ir` checks nested substitutions and instantiated receiver models.
-Inherited bodies from generic concrete bases remain explicitly refused until
-M3; resource signatures and higher-rank method-generic virtual slots are not
-silently treated as value slots.
+M3 now supplies inherited generic bodies for its checked cases below; resource
+signatures and higher-rank method-generic virtual slots are not silently
+treated as value slots.
 
 - Represent instantiated base types and substitutions in the IR and unit
   manifests. Support renamed/reordered type parameters and a concrete subclass
@@ -235,6 +238,42 @@ restoration, including a method that mutates and then throws within its contract
 ### M3. Inheritance semantics and open-world casts
 
 Depends on M1-M2.
+
+Implemented first slice: structural body substitution, reordered/closed
+inherited receivers, and concrete-leaf self-call rebinding. A base-qualified
+call selects a checked copy of that base body on the same receiver; virtual
+self-calls inside that copy still select the actual leaf. Field-reading and
+mutating overrides close/reopen their invariant around self-calls, with a
+negative control rejecting a broken invariant at the call point.
+
+Constructor chaining substitutes types and alpha-renames the base parameters
+and locals, preserving the derived constructor's scope. Open-class source-body
+templates survive unit reconstruction, allowing a later unit to derive from an
+exported open generic base without regenerating the base client. Exact-only
+representations are not granted that permission.
+
+`Inherited.cs` covers inherited nonvirtual calls, virtual overrides, `base`
+calls, generic allocation, mutation, constructor-name collisions, and closed
+instantiations. `generic_hierarchy_client/Later.cs` extends the concrete base in
+a later unit. `runtime.py` checks CLR results/identity and emitted self/base
+call targets. `Construction.cs` checks constructor-time virtual calls on the
+actual leaf using the existing allocate-first constructor path. Derived field
+initializers execute before the base constructor, and a negative control rejects
+an invalid field value observed by the virtual call. Such calls must establish
+the receiver invariant at the call point; there is no invented partial-object
+contract. Arbitrary unknown-type casts and the remaining inheritance-shape
+audit are still pending; this is not yet the M3 exit gate.
+
+The open-world cast gate currently blocks completion of M3 and the dependent
+migration. `OpenWorldTypeTest.cs` pins an explicit refusal rather than turning
+an unknown dynamic type into `false`. The current `Assumptions.recover` operation
+requires an already-known erased witness and its `mkdyn` equation; it does not
+perform a nominal type test. `TypeTest.unbox` supplies only a boxing equation,
+and that model deliberately does not make boxing injective. Consequently it
+cannot justify transferring an arbitrary receiver's ownership to the unboxed
+value. A checked nominal cast-evidence package is needed before implementing
+general tests/downcasts. Adding an identity/injectivity axiom or assuming the
+test outcome would violate this plan's trust boundary; neither is done here.
 
 - Cover inherited nonvirtual methods that call virtual methods on `this`.
   Their calls must dispatch to the actual receiver's override.

@@ -141,7 +141,7 @@ public static partial class FrontendPass
         // R9.21. The split runs before contracts are inherited, so the `abstract`
         // declaration it creates is the one `InheritContracts` reads the contract from —
         // exactly as if the user had written the two halves out.
-        OpenClasses.Desugar(declarations);
+        OpenClasses.Desugar(declarations, context);
         InheritContracts(declarations, diagnostics, context);
         PropagateDefaults(declarations, context);
         return new IrProgram(declarations.ToImmutable());
@@ -199,7 +199,8 @@ public static partial class FrontendPass
                 for (var b = type.BaseType; b is not null; b = b.BaseType)
                 {
                     if (!compilation.IsReferenced(b.OriginalDefinition)) continue;
-                    if (b.IsAbstract && context.OfType<IrClass>().Any(c => c.Name == b.Name && c.IsAbstract))
+                    if (context.OfType<IrClass>().Any(c => c.Name == b.Name && c.IsAbstract &&
+                            (b.IsAbstract || c.OpenTemplate is not null)))
                         continue;
                     diagnostics.Error("PALCS0759", Locations.From(decl.Identifier),
                         $"`{type.Name}` derives from `{b.Name}`, which is declared in a referenced unit. That " +
@@ -300,6 +301,10 @@ public static partial class FrontendPass
                 }
                 if (m.ConstructsLeaf is { } leaf && m.ReturnType is IrClassType constructed)
                     Capture(constructed with { Name = leaf });
+                if (m.IsConstructor && m.DeclaringClass is { } constructedClass &&
+                    classes.TryGetValue(constructedClass, out var layout) &&
+                    CodeEmitter.RequiresOpenConstruction(layout, body))
+                    foreach (var field in layout.Fields) Need(field.Type);
                 if (needed.Count == m.DefaultedTypeParameters.Length) continue;
                 declarations[i] = m with
                 {
@@ -2738,15 +2743,6 @@ public static partial class FrontendPass
     {
         var loc = Locations.From(symbol.Locations.FirstOrDefault() ?? Location.None);
 
-        if (symbol.BaseType is { IsAbstract: false, TypeParameters.Length: > 0 } concreteBase)
-        {
-            diagnostics.Error("PALCS0581", loc,
-                $"`{symbol.Name}` inherits from generic concrete class `{concreteBase.Name}`. " +
-                "Inherited generic bodies and their virtual self-calls are not yet translated. " +
-                "Use an abstract contract base with explicit implementations (doc/translation.md R40.8).");
-            return true;
-        }
-
         if (symbol.TypeParameters.Length == 0) return false;
 
         // R14.1, restated for a type: a constraint is a typeclass obligation the scheme
@@ -3310,17 +3306,7 @@ public static partial class FrontendPass
         if (syntax is ConstructorDeclarationSyntax c)
         {
             var stmts = ImmutableArray.CreateBuilder<IrStmt>();
-            if (c.Initializer is { } chained)
-                stmts.Add(new IrExprStmt(Locations.From(chained),
-                    lowerer.Expressions.LowerConstructorInitializer(chained)));
-            else if (lowerer.Expressions.ImplicitBaseConstructor(c) is { } implicitBase)
-                // R27.57. A representation-sharing subclass's constructor without an
-                // initializer runs `: base()`, which builds the object.
-                stmts.Add(new IrExprStmt(Locations.From(c), implicitBase));
-            else
-                // R4.12d. A field initialiser is the assignment C# would run here, and it
-                // runs in *this* constructor precisely when this constructor does not chain
-                // to another of its own class -- which is C#'s own rule, not a choice.
+            if (c.Initializer is null || !c.Initializer.ThisOrBaseKeyword.IsKind(SyntaxKind.ThisKeyword))
                 stmts.AddRange(FieldInitialisers(c, lowerer));
 
             // A same-class chain initializes at its terminal constructor. Inherited
@@ -3340,6 +3326,12 @@ public static partial class FrontendPass
                                 initial) { GhostOnly = true });
                         }
             }
+
+            if (c.Initializer is { } chained)
+                stmts.Add(new IrExprStmt(Locations.From(chained),
+                    lowerer.Expressions.LowerConstructorInitializer(chained)));
+            else if (lowerer.Expressions.ImplicitBaseConstructor(c) is { } implicitBase)
+                stmts.Add(new IrExprStmt(Locations.From(c), implicitBase));
 
             // R33.13. `C(T v) => _f = v;` is the body `{ _f = v; }`.
             // R17.10. A span wrapper's constructor without the store that ends it.

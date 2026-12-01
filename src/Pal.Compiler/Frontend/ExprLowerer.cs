@@ -548,8 +548,8 @@ public sealed partial class ExprLowerer(SemanticModel model, WellKnown known, Di
             ThisExpressionSyntax when model.GetEnclosingSymbol(node.SpanStart)?.ContainingType is { } rself &&
                                       known.IsPlainLike(rself) => RegionThis(loc, rself),
             ThisExpressionSyntax => Borrow is not null ? SelfExpr(loc) : new IrVar(loc, Names.This),
-            // R27.57. In a representation-sharing subclass, `base` is the same object.
-            BaseExpressionSyntax when Subclasses.IsAlias(model.GetEnclosingSymbol(node.SpanStart)?.ContainingType, known) =>
+            BaseExpressionSyntax when model.GetEnclosingSymbol(node.SpanStart)?.ContainingType is { } baseSelf &&
+                                      known.HasModel(baseSelf) =>
                 new IrVar(loc, Names.This),
             // R23.13. The empty collection expression at a one-dimensional array type is
             // `Array.Empty<T>()` (R23.1).
@@ -818,6 +818,7 @@ public sealed partial class ExprLowerer(SemanticModel model, WellKnown known, Di
         return new IrCall(loc, Naming.Of(ctor),
             [.. node.ArgumentList.Arguments.Select(LowerArgument)])
         {
+            ConstructorChain = true,
             Kind = CalleeKind.Method,
             ResultType = known.MapType(klass) ?? new IrClassType(klass.Name),
             ParamTypes = [.. ctor.Parameters.Select(p => known.MapType(p.Type))],
@@ -826,17 +827,17 @@ public sealed partial class ExprLowerer(SemanticModel model, WellKnown known, Di
     }
 
     /// <summary>
-    /// R27.57. The call `: base()` that a constructor of a representation-sharing subclass
-    /// makes when it names no initializer; null for any other constructor.
+    /// The implicit `: base()` of a translated subclass. An implicit constructor on a
+    /// fieldless abstract contract base has no executable initialization to reproduce.
     /// </summary>
     public IrExpr? ImplicitBaseConstructor(ConstructorDeclarationSyntax node)
     {
         if (model.GetDeclaredSymbol(node) is not IMethodSymbol { IsStatic: false } self ||
-            !Subclasses.IsAlias(self.ContainingType, known) ||
-            self.ContainingType.BaseType is not { } baseType)
+            self.ContainingType.BaseType is not { } baseType || !known.HasModel(baseType))
             return null;
         var loc = Locations.From(node);
         var ctor = baseType.InstanceConstructors.FirstOrDefault(k => k.Parameters.Length == 0);
+        if (ctor?.IsImplicitlyDeclared == true && baseType.IsAbstract) return null;
         if (ctor is null)
         {
             diagnostics.Unsupported(loc, $"A constructor of `{self.ContainingType.Name}` without a parameterless base constructor");
@@ -844,6 +845,7 @@ public sealed partial class ExprLowerer(SemanticModel model, WellKnown known, Di
         }
         return new IrCall(loc, Naming.Of(ctor), [])
         {
+            ConstructorChain = true,
             Kind = CalleeKind.Method,
             ResultType = known.MapType(baseType) ?? new IrClassType(baseType.Name),
             TypeArguments = known.TypeArguments(ctor),
@@ -3635,6 +3637,7 @@ public sealed partial class ExprLowerer(SemanticModel model, WellKnown known, Di
             ResultType = snapshot ?? known.MapReturnType(method.ReturnType),
             Type = snapshot,
             HasReceiver = receiver is not null,
+            BaseCall = node.Expression is MemberAccessExpressionSyntax { Expression: BaseExpressionSyntax },
             KeepsArguments = method.MethodKind != MethodKind.Constructor &&
                 !method.Parameters.Any(p => Declarations.Has(p, known.ConsumesAttribute)),
             ParamTypes = [.. Declarations.ParamTypes(method, known, receiver is not null),

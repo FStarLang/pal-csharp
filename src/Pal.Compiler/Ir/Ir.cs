@@ -471,6 +471,12 @@ public enum CalleeKind
 /// <summary>A call to a user method, <c>[Spec]</c> function, or <c>[Lemma]</c>.</summary>
 public sealed record IrCall(IrLoc Loc, string Callee, ImmutableArray<IrExpr> Args) : IrExpr(Loc)
 {
+    /// <summary>A C# base-qualified call selects a body, not a virtual slot.</summary>
+    public bool BaseCall { get; init; }
+
+    /// <summary>A constructor initializer, distinct from an ordinary allocation expression.</summary>
+    public bool ConstructorChain { get; init; }
+
     /// <summary>
     /// R4.11. The callee is an instance method that may move its receiver's model, so the
     /// caller must existentially quantify the receiver's post-state model rather than
@@ -1303,6 +1309,9 @@ public sealed record IrClass(
     /// </summary>
     public bool IsOpen { get; init; }
 
+    /// <summary>The source representation and bodies retained for later-unit inheritance.</summary>
+    public IrOpenTemplate? OpenTemplate { get; init; }
+
     /// <summary>
     /// R9.6. The <c>override</c> of the base's <c>[Model]</c> member: the base's model
     /// as an expression over <em>this</em> class's model. It is the forgetting function,
@@ -1321,6 +1330,8 @@ public sealed record IrClass(
     /// </summary>
     public IrRecursion? Recursion { get; init; }
 }
+
+public sealed record IrOpenTemplate(IrClass Class, ImmutableArray<IrMethod> Methods);
 
 /// <summary>Raw Pulse pulled in via <c>[assembly: IncludePulse]</c>.</summary>
 /// <summary>R19.2. One <c>[Throws(typeof(E), "when")]</c>: <see cref="When"/> may name <c>Thrown</c>.</summary>

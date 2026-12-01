@@ -4,3 +4,4 @@ include ../verify.mk
 all: controls
 controls: verify
 	python3 checks.py
+	python3 runtime.py

@@ -23,23 +23,29 @@ internal static class OpenClasses
     /// <summary>The suffix of the leaf generated for an open class's own instances.</summary>
     public const string ImplSuffix = "__impl";
 
-    public static void Desugar(ImmutableArray<IrDecl>.Builder declarations)
+    public static void Desugar(ImmutableArray<IrDecl>.Builder declarations,
+        ImmutableArray<IrDecl> context = default)
     {
         var classes = declarations.OfType<IrClass>().ToList();
-        if (!classes.Any(c => c.IsOpen)) return;
+        var templates = context.IsDefault ? [] : context.OfType<IrClass>()
+            .Select(c => c.OpenTemplate).OfType<IrOpenTemplate>().ToArray();
+        if (!classes.Any(c => c.IsOpen) && templates.Length == 0) return;
+        var externalMethods = templates.SelectMany(t => t.Methods).ToImmutableArray();
 
-        var byName = classes.ToDictionary(c => c.Name);
+        var byName = classes.Concat(templates.Select(t => t.Class))
+            .Concat(context.IsDefault ? [] : context.OfType<IrClass>())
+            .GroupBy(c => c.Name).ToDictionary(g => g.Key, g => g.First());
         foreach (var d in classes.OrderBy(c => Depth(c, byName)))
         {
             if (d.BaseClass is not { } b || !byName.TryGetValue(b, out var parent)) continue;
             if (!parent.IsOpen) continue;
             // `byName` is re-read rather than captured: a class flattened earlier in this
             // loop is the one a grandchild must inherit from, fields and all.
-            Flatten(byName[d.Name], byName[b], declarations, byName);
+            Flatten(byName[d.Name], byName[b], declarations, byName, externalMethods);
         }
 
-        foreach (var c in byName.Values.Where(c => c.IsOpen).ToList())
-            Split(c, declarations);
+        foreach (var c in classes.Select(c => byName[c.Name]).Where(c => c.IsOpen).ToList())
+            Split(c, declarations, byName, externalMethods);
     }
 
     /// <summary>How many translated classes lie between this one and the root.</summary>
@@ -64,13 +70,16 @@ internal static class OpenClasses
     /// </summary>
     private static void Flatten(
         IrClass d, IrClass parent, ImmutableArray<IrDecl>.Builder declarations,
-        Dictionary<string, IrClass> byName)
+        Dictionary<string, IrClass> byName, ImmutableArray<IrMethod> externalMethods)
     {
         // The fields themselves were inherited at collection time, where the abstraction
         // function that reads them could still be lowered. What is left is the invariant
         // over them: already lowered, in the base's own context, and valid here because
         // the subclass now has the very fields it names.
-        var flattened = d with { Invariants = [.. parent.Invariants, .. d.Invariants] };
+        var substitution = new ContractSubstitution(TypeSubstitution.Bind(parent, d.BaseType!));
+        var flattened = d with { Invariants = [.. parent.Invariants.Select(substitution.Expression), .. d.Invariants] };
+        var constructors = declarations.OfType<IrMethod>().Concat(externalMethods)
+            .Where(m => m.IsConstructor && m.DeclaringClass == parent.Name).ToDictionary(m => m.Name);
         for (var i = 0; i < declarations.Count; i++)
             if (ReferenceEquals(declarations[i], d)) declarations[i] = flattened;
         byName[d.Name] = flattened;
@@ -84,23 +93,30 @@ internal static class OpenClasses
         {
             if (declarations[i] is not IrMethod
                 { IsConstructor: true, DeclaringClass: { } who } ctor || who != d.Name) continue;
-            if (Chained(ctor) is not { } call) continue;
-            if (declarations.OfType<IrMethod>().FirstOrDefault(
-                    m => m.IsConstructor && m.Name == call.Callee) is not { Body: { } up } based)
+            if (Chained(ctor, constructors) is not { } chain) continue;
+            var (call, index) = chain;
+            if (constructors[call.Callee] is not { Body: not null } original)
                 continue;
+            var locals = original.Parameters.Select(p => p.Name)
+                .Concat(Passes.Check.Statements(original.Body!).OfType<IrLocalDecl>().Select(l => l.Name))
+                .Where(name => name != Names.This).Distinct()
+                .ToDictionary(name => name, name => $"__base_{parent.Name}_{i}_{name}");
+            var based = new ContractSubstitution(TypeSubstitution.Bind(parent, d.BaseType!))
+                { Locals = locals }.Implementation(original);
 
-            // The arguments are bound *under the base constructor's parameter names* rather
-            // than substituted into its body: a renaming needs no traversal of the
-            // expressions it would otherwise have to rewrite, and cannot get one wrong.
+            // Fresh base-local names keep the derived constructor's parameters in scope.
             var prologue = based.Parameters
                 .Where(p => p.Name != Names.This)
                 .Zip(call.Args, (p, arg) => (IrStmt)new IrLocalDecl(call.Loc, p.Name, p.Type, arg));
             declarations[i] = ctor with
             {
+                DefaultedTypeParameters = [.. ctor.DefaultedTypeParameters
+                    .Concat(based.DefaultedTypeParameters).Distinct()],
                 Body = new IrBlock(ctor.Loc, [
+                    .. Statements(ctor.Body).Take(index),
                     .. prologue,
-                    .. Statements(up),
-                    .. Statements(ctor.Body).Skip(1)]),
+                    .. Statements(based.Body),
+                    .. Statements(ctor.Body).Skip(index + 1)]),
             };
         }
 
@@ -111,16 +127,18 @@ internal static class OpenClasses
         // Every body the subclass did not write for itself. The IR is shared, so the
         // replica reports at the line the user wrote the body on — which is where a
         // failure in it is, whichever leaf it was checked in.
-        foreach (var m in declarations.OfType<IrMethod>().ToList())
+        foreach (var m in declarations.OfType<IrMethod>().Concat(externalMethods).ToList())
         {
             if (m.DeclaringClass != parent.Name || m.IsConstructor || m.IsLemma) continue;
             if (mine.Contains(Member(m))) continue;
-            declarations.Add(m with
+            var instantiated = substitution.Implementation(m);
+            declarations.Add(instantiated with
             {
                 Name = d.Name + "_" + Member(m),
                 DeclaringClass = d.Name,
                 Overrides = parent.Name,
-                Parameters = Receiver(m, d.Name),
+                Parameters = Receiver(instantiated, d),
+                TypeParameters = [.. d.TypeParameters, .. m.TypeParameters.Skip(parent.TypeParameters.Length)],
                 // R9.7. The contract belongs to the declaration this replica fills.
                 Requires = [],
                 Ensures = [],
@@ -129,6 +147,8 @@ internal static class OpenClasses
                 UnconditionalEnsures = 0,
             });
         }
+
+        RebindSelf(d, d, declarations, byName, externalMethods);
     }
 
     /// <summary>
@@ -138,7 +158,8 @@ internal static class OpenClasses
     /// <c>override</c> carrying the body on the leaf. A method that is already an override
     /// fills a slot that exists further up, so it only moves.
     /// </summary>
-    private static void Split(IrClass c, ImmutableArray<IrDecl>.Builder declarations)
+    private static void Split(IrClass c, ImmutableArray<IrDecl>.Builder declarations,
+        Dictionary<string, IrClass> classes, ImmutableArray<IrMethod> externalMethods)
     {
         var leafName = c.Name + ImplSuffix;
 
@@ -153,6 +174,7 @@ internal static class OpenClasses
             IsAbstract = true,
             IsOpen = false,
             Recursion = null,
+            OpenTemplate = new(c, [.. declarations.OfType<IrMethod>().Where(m => m.DeclaringClass == c.Name)]),
         };
         var leaf = new IrClass(
             c.Loc, leafName, c.Fields, c.ModelMember, c.ModelType, c.ModelBody,
@@ -183,7 +205,7 @@ internal static class OpenClasses
                 {
                     DeclaringClass = leafName,
                     ConstructsLeaf = leafName,
-                    Parameters = Receiver(m, leafName),
+                    Parameters = Receiver(m, leaf),
                 };
                 continue;
             }
@@ -203,7 +225,7 @@ internal static class OpenClasses
                 // The body runs against the leaf's representation, so its receiver is a
                 // leaf. The *contract* stays at the base's model, which is what R9.7's
                 // `Overrides` says and R9.15e's bracket then arranges.
-                Parameters = Receiver(m, leafName),
+                Parameters = Receiver(m, leaf),
                 // R9.7. The contract was written once, on the declaration this fills.
                 // `InheritContracts` runs after this pass and puts it back.
                 Requires = [],
@@ -226,12 +248,77 @@ internal static class OpenClasses
         }
 
         declarations.Add(leaf);
+        var allClasses = new Dictionary<string, IrClass>(classes) { [leaf.Name] = leaf };
+        RebindSelf(c, leaf, declarations, allClasses, externalMethods);
+    }
+
+    private static void RebindSelf(IrClass source, IrClass target,
+        ImmutableArray<IrDecl>.Builder declarations, Dictionary<string, IrClass> classes,
+        ImmutableArray<IrMethod> externalMethods)
+    {
+        var methods = declarations.OfType<IrMethod>().Concat(externalMethods)
+            .GroupBy(m => m.Name).ToDictionary(g => g.Key, g => g.First());
+        var implementations = methods.Values.Where(m => m.DeclaringClass == target.Name)
+            .ToDictionary(Member);
+        var hierarchy = new IrHierarchy(classes.Values);
+        var receiver = IrHierarchy.Self(target);
+        var rewrite = new ContractSubstitution(new Dictionary<string, IrType>())
+        {
+            Rewrite = expression =>
+            {
+                if (expression is IrVar { Name: Names.This } self) return self with { Type = receiver };
+                if (expression is not IrCall { HasReceiver: true, Args: [IrVar { Name: Names.This }, ..] } call ||
+                    !methods.TryGetValue(call.Callee, out var callee) || callee.DeclaringClass is not { } owner ||
+                    hierarchy.View(IrHierarchy.Self(source), owner) is not { } instance)
+                    return expression;
+                IrMethod implementation;
+                if (call.BaseCall)
+                {
+                    var helperName = target.Name + "___base_" + callee.Name;
+                    if (!methods.TryGetValue(helperName, out implementation!))
+                    {
+                        var selected = new ContractSubstitution(TypeSubstitution.Bind(classes[owner], instance))
+                            .Implementation(callee);
+                        implementation = selected with
+                        {
+                            Name = helperName,
+                            DeclaringClass = target.Name,
+                            Overrides = target.BaseClass,
+                            Parameters = Receiver(selected, target),
+                            TypeParameters = [.. target.TypeParameters,
+                                .. callee.TypeParameters.Skip(classes[owner].TypeParameters.Length)],
+                        };
+                        methods.Add(helperName, implementation);
+                        declarations.Add(implementation);
+                    }
+                }
+                else if (!implementations.TryGetValue(Member(callee), out implementation!))
+                    return expression;
+                var classArguments = classes[owner].TypeParameters.Length;
+                return call with
+                {
+                    Callee = implementation.Name,
+                    BaseCall = false,
+                    ParamTypes = call.ParamTypes.IsEmpty ? [] : [receiver, .. call.ParamTypes.Skip(1)],
+                    TypeArguments = [.. receiver.TypeArguments, .. call.TypeArguments.Skip(classArguments)],
+                };
+            },
+        };
+        for (var i = 0; i < declarations.Count; i++)
+            if (declarations[i] is IrMethod { Body: not null } method && method.DeclaringClass == target.Name)
+                declarations[i] = rewrite.Implementation(method);
     }
 
     /// <summary>The call to a base constructor a constructor body opens with, if any.</summary>
-    private static IrCall? Chained(IrMethod ctor) =>
-        Statements(ctor.Body) is [IrExprStmt { Expr: IrCall { Kind: CalleeKind.Method } c }, ..] &&
-        c.Callee.EndsWith("__ctor", StringComparison.Ordinal) ? c : null;
+    private static (IrCall Call, int Index)? Chained(IrMethod ctor, Dictionary<string, IrMethod> constructors)
+    {
+        var statements = Statements(ctor.Body);
+        for (var i = 0; i < statements.Length; i++)
+            if (statements[i] is IrExprStmt { Expr: IrCall { ConstructorChain: true } call } &&
+                constructors.ContainsKey(call.Callee))
+                return (call, i);
+        return null;
+    }
 
     private static ImmutableArray<IrStmt> Statements(IrStmt? body) =>
         body is IrBlock b ? b.Statements : body is null ? [] : [body];
@@ -241,10 +328,9 @@ internal static class OpenClasses
     /// R4.10 opens the receiver against its own invariant, so it has to be the leaf that
     /// has one — the abstract half has no representation to open.
     /// </summary>
-    private static ImmutableArray<IrParam> Receiver(IrMethod m, string owner) =>
+    private static ImmutableArray<IrParam> Receiver(IrMethod m, IrClass owner) =>
         m.Parameters is [{ Name: Names.This } self, .. var rest]
-            ? [self with { Type = self.Type is IrClassType type
-                ? type with { Name = owner } : new IrClassType(owner) }, .. rest]
+            ? [self with { Type = IrHierarchy.Self(owner) }, .. rest]
             : m.Parameters;
 
     /// <summary>The member's own name, with <see cref="Naming.Of"/>'s qualifier removed.</summary>
