@@ -86,4 +86,35 @@ public static class StoreClients
         var w = new Cached<int>(s, 0);
         return Update(w, newValue);
     }
+
+    // R9.23. The leaf converted for the call is cast back afterwards.
+    [Ensures("Result == newValue")]
+    public static int WindowAgain(int oldValue, int newValue)
+    {
+        var s = new Plain<int>(oldValue);
+        var w = new Cached<int>(s, 0);
+        Update(w, newValue);
+        return w.Get();
+    }
+
+    // R9.23. An indexed parameter is handed on with its index.
+    [Ensures("Pal.Same(store.Item, value)")]
+    [Ensures("Pal.Same(Result, value)")]
+    public static T Twice<T>(Store<T> store, T value)
+    {
+        Update(store, value);
+        return Update(store, value);
+    }
+
+    [Ensures("Result != null")]
+    public static Store<int> Make(int value) => new Plain<int>(value);
+
+    // R9.23. A base reference held without its record is given one at the call.
+    [Ensures("Result == newValue")]
+    public static int Fresh(int oldValue, int newValue)
+    {
+        var store = Make(oldValue);
+        Update(store, newValue);
+        return store.Get();
+    }
 }

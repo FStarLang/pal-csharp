@@ -3924,6 +3924,36 @@ A bare `x is C` expression is still PALCS0627. The tests are the `TypeTestClient
 `test/generic_hierarchy/Cells.cs`. They are checked by proof, by three mutation controls
 in `checks.py`, and against the CLR in `runtime.py`.
 
+**R9.23 — A parameter of a dynamic class is held at its object record.** A call cannot
+change which object a reference denotes, so a method that is handed a reference of an
+`abstract` class (R9.2) and gives it back says so. The parameter's invariant is
+`class_B__inv_at x obj_x p m` in both its precondition and its postcondition, with
+`#obj_x: erased class_B__obj` a ghost binder of the contract. Without this, the caller
+learns nothing about the record after the call: R9.16's index is lost, and so is every
+cast back, because `mkdyn` is not injective and `recover` does not make it so.
+
+The rule applies when the parameter is not `this`, is passed by value, is not nullable,
+`[Plain]`, a callback or consumed (R4.9c), and the method is not a constructor and has
+no vtable slot of its own (it is not `abstract`, not an `override`, not a lambda, and not
+declared in a hierarchy class). Such a method's contract is the vtable's, and stays at the
+plain invariant. Every use of the parameter in the body must also keep the record: it may
+be the receiver of a dispatched call or an argument at another indexed parameter. Any
+other use forgets the record, so the contract could not give it back. That includes a call
+to a method that takes the plain invariant, a conversion, a type test (R9.22), a return,
+and a store. A parameter with such a use stays at the plain invariant. Recursive calls are
+assumed to keep the record, which is the greatest fixed point. The predicate is
+`MethodPlan.IndexedParameter`, and the callee and every caller read the same one, as they
+do for R4.9c.
+
+At the call, an argument that already has an index keeps it, where R9.16 would `forget`
+it. An argument with no index is given one by `class_B__index`, and the record it yields
+is named with a `with`. A leaf local converted to the base for the call (R9.15) is cast
+back as soon as the call returns. The cast is R9.16's checked one, emitted when every edge
+of it is provable; otherwise the name stays cast, as before. The C# name is rebound to
+the recovered reference, which `from_B` proves equal to the original, so the leaf is
+usable again; before this rule, PALCS0548 refused that next use. The tests are
+`WindowAgain`, `Twice` and `Fresh` in `test/borrowed_dispatch/Window.cs`.
+
 ### 9.12 Status
 
 

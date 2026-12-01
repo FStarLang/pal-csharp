@@ -30,6 +30,73 @@ public sealed class MethodPlan
         (p.Consumes || (method.IsConstructor && p.Name != Names.This && Stored(method, p.Name, methods, [])));
 
     /// <summary>
+    /// R9.23. Whether an object parameter is held at its object record: a non-nullable
+    /// reference of a dynamic class (R9.2), passed by value and handed back, to a method
+    /// with no vtable slot of its own. A call cannot change what an object is, so the
+    /// callee is given the record as a ghost index and hands it back unchanged; that is
+    /// what lets a caller that knew the record go on knowing it. Caller and callee read
+    /// the rule here, for the same reason as <see cref="Consumed"/>.
+    /// </summary>
+    public static bool IndexedParameter(IrMethod method, IrParam p, IrHierarchy? hierarchy,
+        IReadOnlyDictionary<string, IrMethod>? methods = null) =>
+        hierarchy is not null && Indexed(method, p, hierarchy, methods, []);
+
+    private static bool Indexed(IrMethod method, IrParam p, IrHierarchy hierarchy,
+        IReadOnlyDictionary<string, IrMethod>? methods, HashSet<string> visiting) =>
+        p.Name != Names.This && p.Mode is ParamMode.Value &&
+        p.Type is IrClassType { Nullable: false } k && !p.Plain && p.Callback is null &&
+        hierarchy.IsDynamic(k.Name) &&
+        !method.IsAbstract && method.Overrides is null && method.Lambda is null &&
+        !method.IsConstructor &&
+        (method.DeclaringClass is null || !hierarchy.InHierarchy(method.DeclaringClass)) &&
+        !Consumed(method, p, methods) && KeepsIndex(method, p.Name, hierarchy, methods, visiting);
+
+    /// <summary>
+    /// R9.23. Whether every use of the parameter in the body keeps its record: the receiver
+    /// of a dispatched call (R9.16's `_at` wrapper), or an argument at a parameter of the
+    /// same kind. Anything else (a call to a method that takes the plain invariant, a
+    /// conversion, a type test, a return, a store) would forget the record, and the
+    /// contract could not hand it back, so such a parameter is left at the plain invariant.
+    /// A parameter being analysed is assumed to keep it, which is the greatest fixed point
+    /// and is consistent at both ends of a recursive call.
+    /// </summary>
+    private static bool KeepsIndex(IrMethod method, string name, IrHierarchy hierarchy,
+        IReadOnlyDictionary<string, IrMethod>? methods, HashSet<string> visiting)
+    {
+        if (method.Body is not { } body) return false;
+        var key = method.Name + "/" + name;
+        if (!visiting.Add(key)) return true;
+        try
+        {
+            var all = Passes.Check.Statements(body).SelectMany(Passes.Check.Expressions)
+                .SelectMany(Passes.Check.Subexpressions).ToList();
+            var uses = all.Count(e => e is IrVar v && v.Name == name);
+            var kept = 0;
+            foreach (var e in all)
+            {
+                if (e is not IrCall call) continue;
+                for (var i = 0; i < call.Args.Length; i++)
+                {
+                    if (call.Args[i] is not IrVar v || v.Name != name) continue;
+                    if (methods is null || !methods.TryGetValue(call.Callee, out var callee)) return false;
+                    if (i == 0 && call.HasReceiver)
+                    {
+                        if (callee.IsAbstract) kept++;
+                    }
+                    else if (i < callee.Parameters.Length &&
+                             Indexed(callee, callee.Parameters[i], hierarchy, methods, visiting))
+                        kept++;
+                }
+            }
+            return uses == kept;
+        }
+        finally { visiting.Remove(key); }
+    }
+
+    /// <summary>R9.23. The ghost binder naming an indexed parameter's object record.</summary>
+    public static string IndexBinder(string parameter) => "obj_" + parameter;
+
+    /// <summary>
     /// R27.45. Whether a constructor body may store the parameter: it uses the reference as
     /// a value, other than as the receiver of a field read or a method call, an argument of
     /// a method that consumes none of its arguments or of a constructor that hands it back,
@@ -571,8 +638,17 @@ public sealed class MethodPlan
                             new Term(moves0 ? h.Post : $"(reveal {h.Pre})", TermKind.Other));
                     }
 
+                    // R9.23. The object record is a ghost index of the contract.
+                    var indexed = receiver is null && !heapIndexed &&
+                        IndexedParameter(method, p, hierarchy, methods);
+                    if (indexed)
+                        ghostBinders.Add($"(#{IndexBinder(p.Name)}: erased ({Types.Applied($"{Names.ClassModule(klass.Name)}.{Names.ClassObj(klass.Name)}", klass.TypeArguments)}))");
+
                     string Owned(string model) =>
                         receiver is not null ? receiver.Owns(fraction ?? "1.0R", model) :
+                        indexed
+                            ? $"{Names.ClassModule(klass.Name)}.{Names.ClassInvAt(klass.Name)} " +
+                              $"{name} {MethodPlan.IndexBinder(p.Name)} {(fraction ?? "1.0R")} {model}" :
                         klass.Nullable
                             ? $"{Names.ClassModule(klass.Name)}.{Names.ClassInvOpt(klass.Name)} " +
                               $"{name} {(fraction ?? "1.0R")} {model}"
@@ -634,6 +710,7 @@ public sealed class MethodPlan
                         ViewBase = view == klass.Name ? null : view,
                         Consumed = consumed,
                         Heaps = heapSlots,
+                        Index = indexed ? IndexBinder(p.Name) : null,
                     };
                     break;
                 }

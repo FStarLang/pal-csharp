@@ -367,6 +367,13 @@ chosen design:
 Negative cases: re-lending a stale cache, and using the owner while it is lent.
 The emitter has not yet been changed to follow this design.
 
+Done since: a leaf stays usable after it is passed at its base type
+(`translation.md`, R9.23). A parameter of an `abstract` class, on a method with
+no vtable slot, is held at its object record before and after the call, so the
+caller keeps the record and casts the leaf back. This is a prerequisite for
+restore: the lender has to know that the window it gets back is the one it
+lent. `WindowAgain`, `Twice` and `Fresh` in `test/borrowed_dispatch` verify it.
+
 ### M5. Migrate SortedSet's receiver hierarchy and contracts
 
 Depends on M1-M4 passing independently of the runtime sample.

@@ -80,6 +80,14 @@ public sealed class IrHierarchy(IEnumerable<IrClass> declarations)
             : null;
     }
 
+    /// <summary>R9.23. Whether a reference typed at this class is a dynamic one (R9.2).</summary>
+    public bool IsDynamic(string name) =>
+        _classes.TryGetValue(name, out var declaration) && declaration.IsAbstract;
+
+    /// <summary>R9.23. Whether this class takes part in a hierarchy (R9.1).</summary>
+    public bool InHierarchy(string name) =>
+        _classes.TryGetValue(name, out var declaration) && declaration.InHierarchy;
+
     public IrClassType? View(IrClassType instance, string ancestor)
     {
         var visited = new HashSet<string>(StringComparer.Ordinal);

@@ -2211,6 +2211,13 @@ public sealed class CodeEmitter(
                 "` is not one of `" + Lookup(source.Name)?.Type + "`'s.");
             return;
         }
+        DowncastChain(d.Loc, d.Name, target, obj, binder);
+    }
+
+    /// <summary>R9.16 and R9.18. The chain of one-edge casts from <paramref name="obj"/> down to <paramref name="target"/>.</summary>
+    private void DowncastChain(IrLoc loc, string name, IrClassType target, Slot obj, string binder)
+    {
+        if (Ancestors(target.Name, ((IrClassType)obj.Type).Name) is not { } up) return;
 
         // R9.18, mirroring R9.15's chain: a cast across several levels is the composition
         // of the one-level casts, applied from the base downwards. Each recovers one
@@ -2219,14 +2226,14 @@ public sealed class CodeEmitter(
         for (var i = up.Length - 2; i >= 0; i--)
         {
             var step = Fresh();
-            if (DowncastStep(d.Loc, obj, new IrClassType(up[i]), step, step) is not { } mid) return;
+            if (DowncastStep(loc, obj, new IrClassType(up[i]), step, step) is not { } mid) return;
             _slots[step] = mid;
             _objectLocals.Add(mid);
             obj = mid;
         }
 
-        if (DowncastStep(d.Loc, obj, target, d.Name, binder) is not { } local) return;
-        _slots[d.Name] = local;
+        if (DowncastStep(loc, obj, target, name, binder) is not { } local) return;
+        _slots[name] = local;
         _objectLocals.Add(local);
     }
 
@@ -2305,6 +2312,58 @@ public sealed class CodeEmitter(
         _slots[obj.Name] = plain;
         for (var i = 0; i < _objectLocals.Count; i++)
             if (_objectLocals[i].Binder == obj.Binder) _objectLocals[i] = plain;
+    }
+
+    /// <summary>R9.23. Records the object record a slot has just been indexed at.</summary>
+    private void Reindex(Slot obj, string index)
+    {
+        var known = obj with { Index = index };
+        if (_slots.TryGetValue(obj.Name, out var named) && named.Binder == obj.Binder) _slots[obj.Name] = known;
+        for (var i = 0; i < _objectLocals.Count; i++)
+            if (_objectLocals[i].Binder == obj.Binder) _objectLocals[i] = known;
+    }
+
+    /// <summary>
+    /// R9.23. Leaves converted to a base for a call that kept their index (see
+    /// <see cref="CallCore"/>), to be cast back once it returns.
+    /// </summary>
+    private readonly List<(IrLoc Loc, string Name, IrClassType Leaf, string Temp)> _recasts = [];
+
+    /// <summary>
+    /// R9.23. Whether R9.16's chain from <paramref name="obj"/> down to
+    /// <paramref name="target"/> is provable: each edge needs the record its upcast kept,
+    /// as <see cref="DowncastStep"/> checks. One that is not is left cast (PALCS0548).
+    /// </summary>
+    private bool Recastable(Slot obj, IrClassType target)
+    {
+        if (classes is null || Ancestors(target.Name, ((IrClassType)obj.Type).Name) is not { } up) return false;
+        var (index, sub) = (obj.Index, obj.Sub);
+        for (var i = up.Length - 2; i >= -1; i--)
+        {
+            var step = i >= 0 ? up[i] : target.Name;
+            if (!classes.TryGetValue(step, out var c)) return false;
+            if (c.IsAbstract ? sub is null : index is null) return false;
+            index = c.IsAbstract ? sub : null;
+            sub = null;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// R9.23. Casts back what a call was handed at a base type. The call held the object
+    /// at its record, so the cast is R9.16's checked one, justified by the same index that
+    /// the conversion made; the C# name is rebound to the leaf it named before.
+    /// </summary>
+    private void Recast(int mark)
+    {
+        for (var k = mark; k < _recasts.Count; k++)
+        {
+            var (loc, name, leaf, temp) = _recasts[k];
+            if (SlotByBinder(temp) is not { Kind: SlotKind.Object } obj) continue;
+            _slots[obj.Name] = obj;
+            DowncastChain(loc, name, leaf, obj, Fresh());
+        }
+        _recasts.RemoveRange(mark, _recasts.Count - mark);
     }
 
     /// <summary>
@@ -6910,6 +6969,7 @@ public sealed class CodeEmitter(
         }
         // R34.26. An array lent as an enumerable argument is taken back once the call is done.
         var mark = _unlends.Count;
+        var recasts = _recasts.Count;
         var result = CallCore(call, binder);
         for (var k = _unlends.Count - 1; k >= mark; k--)
         {
@@ -6917,6 +6977,7 @@ public sealed class CodeEmitter(
             if (_unlends[k].Owner is { } owner) _slots[owner.Name] = owner;
             _unlends.RemoveAt(k);
         }
+        Recast(recasts);
         return result;
     }
 
@@ -7074,10 +7135,40 @@ public sealed class CodeEmitter(
         }
 
         var indexed = false;
+        IrMethod? calleeMethod = null;
+        (Methods ?? methods)?.TryGetValue(call.Callee, out calleeMethod);
+        var hierarchy = new IrHierarchy(classes?.Values ?? []);
         for (var i = 0; i < raw.Length; i++)
         {
+            // R9.23. A parameter held at its object record keeps the argument's index, and
+            // an argument with none is given one; a leaf converted for the call is cast
+            // back once it returns, so its C# name is usable again.
+            var keeps = calleeMethod is not null && i < calleeMethod.Parameters.Length &&
+                !(i == 0 && call.HasReceiver) &&
+                MethodPlan.IndexedParameter(calleeMethod, calleeMethod.Parameters[i], hierarchy, Methods ?? methods);
+            if (keeps && SlotByBinder(raw[i]) is { Kind: SlotKind.Object, Index: null, Open: false, Lent: false } plain &&
+                plain.LoopHeaps.IsDefaultOrEmpty && plain.Type is IrClassType pk && hierarchy.IsDynamic(pk.Name))
+            {
+                var held = FreshValue(plain.Name);
+                Line($"with {held}. assert ({plain.Resource(held)});");
+                var mod = Names.ClassModule(pk.Name);
+                Line($"{mod}.{Names.ClassIndex(pk.Name)} {plain.Binder};");
+                var record = Fresh();
+                Line($"with {record}. assert ({mod}.{Names.ClassInvAt(pk.Name)} {plain.Binder} (hide {record}) " +
+                     $"{plain.Fraction ?? "1.0R"} {held});");
+                Reindex(plain, $"(hide {record})");
+                continue;
+            }
             if (SlotByBinder(raw[i]) is not { Index: not null } ix) continue;
             if (i == 0 && call.HasReceiver && owner is not null) { indexed = true; continue; }
+            if (keeps)
+            {
+                if (call.Args[i] is IrConvert { Operand: IrVar { Type: IrClassType leaf } source } &&
+                    Lookup(source.Name) is { Kind: SlotKind.Value, Cast: not null } &&
+                    Recastable(ix, leaf))
+                    _recasts.Add((call.Loc, source.Name, leaf, raw[i]));
+                continue;
+            }
             Forget(ix);
         }
 
