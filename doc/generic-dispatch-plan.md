@@ -1,0 +1,415 @@
+# Plan: generic substitutable dispatch, then SortedSet
+
+Status: proposed implementation plan; the milestones below are not implemented
+or verified by this document.
+
+## Goal and scope
+
+Extend Palcs's existing inheritance translation so a client can accept a generic
+base-class reference, reason using its contract, and dispatch to any verified
+implementation satisfying that contract. Then use that machinery for
+`SortedSet<T>` and `TreeSubSet`, instead of exact-type assumptions and separately
+authored view contracts.
+
+The end state must cover ordinary and bounded sets through the same public
+abstraction, and ordinary enumerable inputs without requiring them to be exact
+SortedSets. Keep the executable C# algorithms, type tests, dispatch, and layouts.
+Do not replace them with alternate verified implementations or `#if PAL` bodies.
+
+Non-null and other preconditions excluding definite runtime exceptions are
+acceptable. Restrictions excluding normally returning calls must remain visible
+as coverage gaps, not be hidden in ownership packaging or new predicates.
+Version-collision bugs and conservative size bounds require separate decisions;
+this work must not silently claim to solve them.
+
+## Current implementation and why it falls short
+
+- `FrontendPass.InheritContracts` and `HierarchyEmitter` implement the existing
+  contract-inheritance/vtable discipline: a leaf implements the base contract
+  through a model projection. Reuse this architecture.
+- `FrontendPass.RefuseGenericType` rejects generic hierarchies (`PALCS0581`).
+  `IrClass.BaseClass` and `IrMethod.Overrides` currently identify classes by name;
+  instantiated base types and substitutions need an explicit representation.
+- `HierarchyEmitter.Admissible`/`CheckVirtual` accept only machine-integer/Boolean
+  arguments and primitive results (`PALCS0545`). They cannot describe the generic
+  elements, resources, or iterator results needed here.
+- `OpenClasses` splits a nonsealed concrete class into an abstract contract and
+  an implementation leaf. Its inheritance, constructor, and body-replication
+  rules must preserve generic substitutions and C# dispatch semantics.
+- `FrontendPass.ExactType` treats the current SortedSet as an effectively sealed
+  leaf. `Borrowing.ViewBase` handles TreeSubSet separately as a borrowed record.
+  Enumerable capabilities bridge selected observations/iterators, but their
+  installation still depends on supported concrete source shapes.
+
+References: `doc/translation.md` sections 9, 15, 27.1, 32.13, and 34.28-34.29;
+`src/Pal.Compiler/Frontend/{FrontendPass,OpenClasses,Borrowing}.cs`;
+`src/Pal.Compiler/Emit/{HierarchyEmitter,MethodPlan}.cs`;
+`src/Pal.Compiler/Frontend/ExprLowerer.NominalEnumerable.cs`.
+Some historical documentation describes superseded sample limitations; inspect
+current emitted contracts and source before treating those passages as coverage.
+
+## Design commitments
+
+### One shared behavioral contract
+
+Use the base declaration's precondition, normal postcondition, exceptional
+postcondition, and resource footprint for every dispatch slot. Verify each
+override against that contract through its model projection. Do not select a
+different public contract because the dynamic receiver happens to be a view.
+
+Initially retain the existing discipline of inheriting the base contract rather
+than introducing a separate language of override precondition weakening and
+postcondition strengthening. Concrete helpers may have stronger local facts,
+but a base-typed client must never need them.
+
+Audit exception inheritance explicitly: the current `InheritContracts`
+assignment copies `Requires`, `Ensures`, `Preserves`, and `IsReadOnly`; establish
+one complete slot-contract representation rather than assuming every other
+contract component is already inherited correctly.
+
+### Public models must describe behavior, not one representation
+
+For SortedSet, distinguish its logical items, ordering, and operation domains
+from ordinary-tree labels, retained nodes, backing-owner state, and view caches.
+Keep structural facts in implementation predicates or concrete refinements.
+Prove their correspondence to the shared abstraction; do not discard existing
+functional correctness guarantees to make a vtable typecheck.
+
+Two compatibility checks must precede the migration:
+
+- Ordinary insertion accepts all items subject to capacity requirements; bounded
+  insertion rejects out-of-range items. A shared contract must express the
+  admissible range/domain, or specify the corresponding exceptional outcome.
+  An override cannot simply strengthen the base precondition. If choosing a
+  normal-return domain predicate, prove its concrete meaning and demonstrate that
+  it excludes only the intended error cases, not arbitrary difficult inputs.
+- Ordinary observations can be physically read-only while a view's `Count` or
+  lookup refreshes a cache. Logical nonmutation is not permission to write through
+  a fractional resource. Establish a generic slot permission/ownership rule that
+  accounts for those writes. Do not assume every package can be split into two
+  writable view-state cells, or label all observations read-only.
+
+If existing runtime behavior does not satisfy the proposed shared contract,
+record the counterexample. Do not introduce a subtype-specific escape clause
+and call that substitutability.
+
+### Preserve identities and ownership through abstraction
+
+An upcast packages the actual implementation, its model projection, ownership,
+and checked method slots. A cast or virtual call must not manufacture a base
+tree invariant for a view, lose the underlying owner, or duplicate resources.
+Generic type arguments and equality/default-value evidence must remain coherent
+through packing, projection, casts, sharing, and calls.
+
+Resource parameters and results need implementation-independent contracts:
+borrow/return an array, retain a source while its iterator is live, or return an
+owned object/view with a stated owner relationship. Reuse general resource
+machinery; do not add a compiler rule naming SortedSet or TreeSubSet.
+
+Exact knowledge from `new C(...)` can justify an optimization. It must not be a
+precondition of a general base-typed client. Genuine semantic subtype relations,
+not the closed list of classes in the current compilation, determine casts.
+
+## Milestones and dependencies
+
+### M0. Pin the contract and encoding in standalone Pulse studies
+
+Start from `test/pulse_facts/ShapeHierarchy.fst` and `DeepHierarchy.fst`.
+Write the translation rules and small checked studies before extending emission,
+as required by `doc/translation.md` section 0.
+
+Study a generic base with two representations, including recursively owned
+state, a mutating generic-value slot, an array operation, an owned result, an
+iterator, and a borrowed window with its own cache. Include a shared base client
+that has no concrete-type tests.
+Resolve the insertion-domain and cache-permission choices here, not by patching
+SortedSet after a failed migration.
+
+Exit gate: the proposed pack/unpack, model projection, slot application, owner
+restoration, and negative permission cases check without admissions or new
+dispatch-specific axioms. Record any use of the existing trusted runtime model.
+If a resource shape cannot yet be expressed, keep the corresponding milestone
+blocked rather than emitting an approximation.
+
+### M1. Generic hierarchy identities, contracts, and value slots
+
+Depends on M0's generic encoding.
+
+- Represent instantiated base types and substitutions in the IR and unit
+  manifests. Support renamed/reordered type parameters and a concrete subclass
+  of a closed generic base, not only `Derived<T> : Base<T>`.
+- Parameterize models, vtables, object packages, forgetting maps, and cast lemmas.
+  Carry equality/default-value dictionaries consistently across every edge.
+- Permit generic value arguments/results when their existing PAL representation
+  is non-owning. Do not confuse a generic value with ownership of an object.
+- Extend contract inheritance and open-class splitting without resolving
+  overridable calls to the current leaf at a polymorphic call site.
+- Preserve existing nongeneric hierarchy behavior and diagnostics for still
+  unsupported shapes. Remove refusals only as their translations become checked.
+
+Exit gate: an independently verified `Base<T>` client works with multiple leaves
+and a later-added leaf without re-verifying the client's body against each leaf.
+
+### M2. Resource-aware and exception-aware dispatch slots
+
+Depends on M1 and M0's resource studies.
+
+- Derive the slot ABI, implementation adapter, and call wrapper from one canonical
+  contract/resource plan, sharing machinery with `MethodPlan` where appropriate.
+  Avoid separate analyses that disagree about permissions or mutation.
+- Add arrays, owned reference arguments/results, and needed `ref`/`out` shapes
+  incrementally. Specify their frames and aliasing requirements explicitly.
+- Compose hierarchy ownership with existing inductive predicates for private
+  recursive structures. Distinguish a recursive internal node type from a class
+  participating in the public hierarchy; do not remove recursive/hierarchy
+  diagnostics without a checked encoding for the particular combination.
+- Carry declared exceptional outcomes and restore the promised resources on
+  both normal and exceptional exits. Do not require exception-domain exclusion
+  merely to avoid implementing dispatch cleanup.
+- Allow stronger concrete facts to remain available locally without making
+  them prerequisites of the base slot.
+
+Exit gate: standalone base-typed callers prove contents/results and resource
+restoration, including a method that mutates and then throws within its contract.
+
+### M3. Inheritance semantics and open-world casts
+
+Depends on M1-M2.
+
+- Cover inherited nonvirtual methods that call virtual methods on `this`.
+  Their calls must dispatch to the actual receiver's override.
+- Implement/check `base.M()` as the selected base body on the same receiver,
+  not virtual redispatch and not a second base object. This is required by the
+  actual view implementation, not an optional follow-up.
+- Preserve constructor chaining, inherited fields, and virtual calls during
+  construction according to C# semantics. Test the required forms explicitly;
+  do not infer them from ordinary method dispatch.
+- Preserve nominal identity through upcasts, downcasts, interface conversions,
+  and generic instantiations. Unknown dynamic type is not proof of cast failure.
+- Ensure hierarchy metadata survives separate-unit references; a client must
+  not need the source or a closed enumeration of all possible subclasses.
+
+Exit gate: runtime and proof results agree on dispatch traces and identity,
+including an implementation added in a separate unit.
+
+### M4. Borrowed implementations and enumerable/iterator integration
+
+Depends on M2-M3 and M0's borrowed-window study.
+
+- Package an implementation whose state includes a borrowed underlying owner
+  and an exclusive cache cell behind the ordinary base abstraction.
+- Express the returned view's relationship to its owner in a general checked
+  resource contract. Do not use a concrete `[return: Exactly(...View)]` tag as
+  the mechanism that discovers the relationship.
+- Use the same abstraction for a resource-producing iterator: retain the source,
+  own the cursor state, and restore resources after exhaustion, partial disposal,
+  or permitted exceptional exit.
+- Connect existing enumerable capability protocols to hierarchy/interface
+  evidence instead of demanding a known concrete source at every installation.
+  A successful nominal cast alone does not establish a behavioral protocol.
+- Support an enumerable-only source as well as `ICollection<T>` sources; do not
+  impose Count/CopyTo capabilities on every `IEnumerable<T>`.
+- Reuse general borrowed-owner support, but remove dependence on the special
+  nested/sealed/direct-base view shape for this dispatch path.
+
+Exit gate: the same separately verified base client accepts an ordinary
+implementation and a cache-writing borrowed window; no caller-side exact/view
+annotation or knowledge of the window's concrete type is required.
+
+### M5. Migrate SortedSet's receiver hierarchy and contracts
+
+Depends on M1-M4 passing independently of the runtime sample.
+
+- Introduce the shared behavioral model/domain established in M0 and prove the
+  ordinary-tree and bounded-view projections. Retain the inductive ownership
+  proofs as implementation facts.
+- Check ordinary and view methods against the shared slot contracts, including
+  inherited methods, protected virtual helpers, and explicit base calls.
+- Replace public `At = typeof(TreeSubSet)` contract alternatives with the shared
+  contract. Keep genuinely implementation-local specifications local.
+- Remove reliance on exact-leaf translation and view-body replicas for the
+  polymorphic API. Remove concrete view-return tags where general owner-aware
+  result contracts now express their purpose.
+- Preserve checked view cache/version conditions. Classify each remaining
+  condition as a maintained invariant, an error-domain restriction, or an
+  unresolved runtime/proof limitation. Do not hide version-collision exclusions
+  inside an opaque predicate.
+
+Exit gate: public calls through a `SortedSet<T>` reference returned by a factory
+verify for ordinary and bounded implementations, with no view-specific client
+annotations. Demonstrate another verified subclass using the same contracts.
+
+### M6. Generalize enumerable inputs and verify excluded fallbacks
+
+Depends on M5 and the enumerable bridge from M4.
+
+- Remove `[Exactly(typeof(SortedSet<>))]` from both collection constructors and
+  the ten remaining helper/bulk/comparison parameters listed in
+  `samples/dotnet-runtime/pal/SortedSet/IMPROVEMENTS.md`.
+- Use `Pal.Contents(input)` for the source sequence. Require SortedSet-specific
+  information only after the actual runtime type test establishes it.
+- Retain the clone/merge fast paths and materialize/enumerate fallback paths.
+  Remove `Pal.Unreachable()` only where formerly restrictive preconditions made
+  a legitimate runtime path unreachable; prove the newly reachable code.
+- Give `RemoveAllElements` and `ContainsAllElements` functional contracts and
+  check their implementations. Audit the other fallback dependencies rather
+  than assuming these are the only unannotated helpers.
+- Remove same-comparer preconditions used merely to force a fast path. For
+  comparer `Equals`, state and use the necessary semantic agreement explicitly;
+  do not silently assume it implies identical comparer objects/models.
+- Expose self-aliasing requirements explicitly. Verify supported self-calls using
+  a resource contract that owns the receiver once, not two incompatible copies.
+  If that needs additional general alias support, make it an explicit dependency,
+  not an undocumented exception to this milestone's coverage.
+
+Exit gate: implementation-backed clients exercise both sides of the actual
+type/comparer tests, with no replacement exact-type assumption.
+
+## Standalone acceptance tests
+
+Use small non-tree examples, independent of `samples/dotnet-runtime`.
+Extend the existing hierarchy, borrowed-owner, enumerable-protocol, and
+unit-reference harnesses; introduce focused `test/` directories where needed.
+Proposed directory names below are not existing test commands.
+
+| Area / proposed suite | Positive witness | Required negative control |
+| --- | --- | --- |
+| `generic_hierarchy`: substitution | Two-parameter base, renamed/reordered derived parameters, closed instantiations; generic input/result | Wrong model projection or cross-instantiation evidence is rejected |
+| Generic storage evidence | A generic owned container behind a base reference retains its equality interpretation | Refolding/packing with inconsistent evidence fails |
+| Recursive representation | A base implementation owns a private linked structure through an inductive predicate | Packaging without a node's ownership or with a duplicated node fails |
+| Behavioral substitutability | One base client uses two different leaf representations | Override that needs a stronger precondition or violates the base postcondition cannot be installed |
+| Shared contracts | Inherited receiver frame, return value, and declared exceptions all survive dispatch | An override violating an inherited frame or exception contract fails |
+| `resource_dispatch`: arrays and results | Virtual copy/update, `out` result, and newly owned result | Lost array ownership, duplicate returned ownership, and incorrect output contents fail |
+| Exceptional resources | A dispatched operation updates state and throws, with a checked caller catching it | Missing owner restoration or an out-of-contract exception fails |
+| Permissions | Supported read sharing and full-permission mutation | Mutation with insufficient permission and duplicated cache ownership fail |
+| `hierarchy_dispatch`: call selection | Nonvirtual base method calls an override; override calls `base.M()` | Wrong dispatch trace fails the client proof and runtime comparison |
+| Construction | Constructor chaining initializes one object with the correct inherited state | Wrong initialization/model correspondence fails |
+| Casts and identity | Base/interface references, successful/failed casts, and preserved object identity | Unknown subtype must not be classified as disjoint; invented base ownership fails |
+| Separate units | Base and client verified before adding a new implementation unit | Existing client cannot rely on the current list of leaf classes |
+| `borrowed_hierarchy`: views | A window with its own cache and an underlying owner's resource crosses a base-typed boundary | Wrong owner/projection or stale-cache correspondence fails |
+| View domains | Ordinary insertion and bounded insertion implement the same domain-aware contract | Subtype silently excludes a base-admitted input |
+| Resource-producing iterators | Base factory, MoveNext/Current, partial Dispose, and source restoration | Wrong yielded contents, premature Current, duplicate cursor, or missing reclamation fails |
+| Enumerable interface | Both ICollection copy path and enumerable-only traversal reach the same abstract contents | Bad Count/CopyTo/enumeration correspondence fails |
+| Self-aliasing | A self-operation follows its real branch while owning the object once | Duplicating the same mutable owner is rejected |
+
+Every positive witness must check actual implementation bodies and the calling
+client, not only a slot signature. Negative tests must first have a successful
+positive implementation closure, then fail for the intended contract/resource
+obligation in an isolated output/cache. A parse error, missing module, stale
+positive artifact, or unrelated frontend failure is not an acceptable proof
+negative. Use frontend negatives only for explicitly unsupported syntax/shapes.
+
+Stock-C# compilation checks erasure. Small runtime comparisons check dispatch
+traces, casts, exception selection, and identity; they complement, not replace,
+the functional and ownership proofs. Test at least integer and reference-element
+instantiations where relevant.
+
+## SortedSet integration matrix and reporting
+
+### Client proofs are a specification-adequacy gate
+
+Checking method implementations against their own specifications is not enough.
+Also verify ordinary client programs using only public contracts and logical
+contents, without tree-node facts, representation invariants, or implementation
+ownership lemmas. The contracts must let callers prove useful, exact results.
+
+Require these implementation-backed client scenarios:
+
+- Create an empty set and prove its contents are empty.
+- Insert out of order (for example 3, 1, 2), prove each return value, and prove
+  the exact resulting sequence `[1, 2, 3]`, not just a count bound or membership
+  of the inserted item.
+- Insert a duplicate and remove an absent item; prove the false return values
+  and preservation of the entire contents.
+- Remove a present item, prove the true return value and the exact remaining
+  contents, and check agreement with `Count` and `Contains`.
+- Reinsert a removed item, then remove all elements and prove the set is empty
+  again, including an unsuccessful removal from the empty set.
+- Compose a constructor/factory and a separately verified update helper. The
+  caller must prove its next operation and final assertion from their exported
+  postconditions, without unfolding either helper's implementation.
+
+`samples/dotnet-runtime/pal/SortedSet/ClientRegression.cs` is the initial
+ordinary-set witness. Its proofs use the existing public contracts and checked
+sequence-search lemmas, without strengthening the SortedSet specifications.
+Run `make -j12 -C samples/dotnet-runtime/pal/SortedSet clients` for the
+implementation closure, client proofs, and false-claim controls; the `runtime`
+target also executes the round-trip client under stock C#.
+These initial clients use the current ordinary-set translation, not M5's
+polymorphic hierarchy. Retain them through the migration. Add analogous base-typed
+and bounded-view clients in M5, proving both view contents and the corresponding
+backing-set updates while preserving elements outside the view. Add enumerable
+constructor clients in M6, proving exact contents after sorting/deduplication.
+Exercise custom comparer equivalence with distinguishable representatives:
+do not mistakenly specify object equality when the API uses comparer equality.
+
+Require negative controls that change a claimed remaining element or treat a
+duplicate insertion as successful. The corresponding client proof must fail.
+If a client needs a stronger specification, strengthen it and verify the actual
+implementation; do not assume the missing fact in the client or reduce the
+assertion to fit an inadequate contract. Checked, reusable logical sequence/set
+lemmas are acceptable; representation-specific lemmas are not client obligations.
+
+### Coverage matrix
+
+Check ordinary receivers, bounded receivers held through base references, and a
+separately verified subclass. Cross them with exact sets, different-comparer
+sets, Lists, arrays, bounded views, and enumerable-only inputs as applicable.
+Exercise empty inputs, duplicates, out-of-range items, early exits, and supported
+self/overlapping-owner cases. A factory with an abstract/base result must suffice;
+fresh-allocation exactness must not be the only way clients verify.
+
+Retain the public range-regression client, its removed-guard negative,
+the 256-element true/false clients, and the stock runtime fallback checks.
+Run the complete SortedSet dependency gate, including SortedDictionary consumers
+and affected collection units, after targeted gates pass.
+
+Maintain a coverage table with:
+
+- Public method and supported receiver/input domains.
+- Preconditions excluding definite exceptions versus remaining proof restrictions.
+- Normal/exceptional contracts, implementation closure, and aliasing coverage.
+- Remaining unannotated methods and excluded branches.
+- Remaining exact/view-specific annotations and their justification.
+
+Do not equate admission-free modules with complete API coverage. No completion
+claim while valid input/receiver cases remain excluded without being listed.
+
+## Validation and review checkpoints
+
+Use `test/verify.mk` for stock compilation and dependency-driven verification,
+`test/pulse_facts/Makefile` for the foundational studies, and the existing
+positive/negative harness patterns. Run independent modules with bounded
+`make -j` parallelism. Integrate new suites into normal discovery, negative-test
+targets, editor configs, C# project wiring, and separate-unit manifests.
+Preserve unrelated worktree changes when regenerating project files.
+
+After each compiler milestone, run its targeted tests plus the existing
+`shape_hierarchy`, `deep_hierarchy`, `open_class`, borrowed-owner, and enumerable
+regressions it affects. Before declaring integration complete, run the root
+build/test gates, source-erasure/runtime checks, trust-boundary and genericity
+checks, diagnostics, provenance, module references, and configuration checks.
+Do not add admissions, increase trust, or skip SMT to make a gate pass.
+
+Suggested review groups, committed in dependency order:
+
+1. Translation rules and foundational Pulse studies.
+2. Generic hierarchy IR/evidence and value dispatch, with standalone tests.
+3. Resource/exception slot contracts, with standalone tests.
+4. Inheritance/cast/separate-unit semantics, with standalone tests.
+5. Borrowed hierarchy and enumerable/iterator integration, with standalone tests.
+6. SortedSet common model, receiver hierarchy, and removal of view-specific public
+   contract alternatives.
+7. Constructor generalization, then small orthogonal groups of bulk/comparison
+   methods and newly verified fallback helpers.
+8. Final coverage documentation and removal of obsolete workaround paths where
+   no remaining client depends on them.
+
+Do not delete general capability or borrowed-owner libraries merely because
+SortedSet stops using a restricted adapter path. Remove or redirect the obsolete
+path only with its remaining users accounted for.
+
+This is a compiler-and-proof architecture project, larger than the earlier
+estimate for removing a single constructor parameter restriction. M0-M4 are
+explicit prerequisites to the full migration, not incidental cleanup inside a
+SortedSet patch.
