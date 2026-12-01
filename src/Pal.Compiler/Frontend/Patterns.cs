@@ -467,7 +467,8 @@ public sealed partial class ExprLowerer
         diagnostics.Error("PALCS0627", loc,
             $"A test that a `{subject.Type}` is a `{target}`. A type pattern translates when " +
             "the type is a case of the subject's closed record hierarchy, or the subject's " +
-            "own type (doc/translation.md R21.3).");
+            "own type (doc/translation.md R21.3). A test of an open class hierarchy reference " +
+            "translates as the statement `if (x is D d) ...` (R9.22).");
         return cond;
     }
 

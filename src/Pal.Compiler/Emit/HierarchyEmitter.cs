@@ -262,6 +262,21 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
             $"  fold ({inv} s #{Perm} {Model});\n" +
             "}");
 
+        // R9.22. The converse, with the record left unnamed. It does not recover a
+        // forgotten index: it yields *some* record, about which nothing is known but that
+        // it is the one the reference denotes, and a runtime type test is what then says
+        // which class built it.
+        parts.Code(
+            $"ghost fn {Names.ClassIndex(c.Name)}{tb.Implicit} (s: {self})" +
+            $" (#{Perm}: perm) (#{Model}: erased {model})\n" +
+            $"  requires {inv} s #{Perm} {Model}\n" +
+            $"  ensures  exists* ({Obj}: {obj}). {invAt} s (hide {Obj}) {Perm} {Model}",
+            "{\n" +
+            $"  unfold ({inv} s #{Perm} {Model});\n" +
+            $"  with {Obj}. assert ({at}{tb.ImplicitArguments} {Obj} {Perm} {Model});\n" +
+            $"  fold ({invAt} s (hide {Obj}) {Perm} {Model});\n" +
+            "}");
+
         // R9.18. Opening and closing the indexed invariant. A descendant has to reach the
         // resource its parent's invariant carries, in order to re-read it at its own model;
         // since the definition is not exported these two are the only way, and they are
@@ -622,6 +637,105 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
             $"  {Names.ClassIntroAt(c.Name)} s {Obj} #{Perm} #own;\n" +
             "  s\n" +
             "}");
+
+        EmitInnerTryCast(parts, c, parent);
+    }
+
+    /// <summary>
+    /// R9.22. The runtime-tested downcast across an inner edge. The record asked about is
+    /// the parent's; it is this class's exactly when it is <c>view o</c> for some record
+    /// <c>o</c> of this class, because R9.18's upcast is the only way such a record is
+    /// made. The reference that comes back is the one that went in (R9.18), so the
+    /// postcondition says so, and the restore at the end of the guarded branch needs it.
+    /// </summary>
+    private static void EmitInnerTryCast(Parts parts, IrClass c, IrClass parent)
+    {
+        var tb = TypeBinders.Of(c);
+        var pMod = Names.ClassModule(parent.Name);
+        var pModel = ParentType(c, Names.ClassModel(parent.Name));
+        var pSelf = ParentType(c, Names.ClassType(parent.Name));
+        var pObj = ParentType(c, Names.ClassObj(parent.Name));
+        var model = tb.App(Names.ClassModel(c.Name));
+        var obj = tb.App(Names.ClassObj(c.Name));
+        var self = tb.App(Names.ClassType(c.Name));
+        var asBase = Names.ClassAsBase(c.Name, parent.Name);
+        var inv = Names.ClassInv(c.Name);
+        var forget = Names.ClassForget(c.Name);
+        var viewOf = Names.ClassView(c.Name);
+        var pInv = $"{pMod}.{Names.ClassInv(parent.Name)}";
+        var pInvAt = $"{pMod}.{Names.ClassInvAt(parent.Name)}";
+        var built = Names.TryDowncastFrom(c.Name, parent.Name) + "_is";
+        var post = Names.TryDowncastPost(c.Name, parent.Name);
+        var pa = tb.ImplicitArguments;
+
+        parts.Shared(
+            $"let {built}{tb.Implicit} (ob: {pObj}) : prop =\n" +
+            $"  exists (o: {obj}). ob == {viewOf} o");
+
+        var postSig = $"{post}{tb.Implicit} (s: {pSelf}) ({Perm}: perm) ({Model}: {pModel})" +
+                      $" (r: option {self}) : slprop";
+        parts.Shared(
+            $"let {postSig} =\n" +
+            "  match r with\n" +
+            $"  | Some x -> exists* (own: {model}). {inv} x #{Perm} own **\n" +
+            $"      pure ({Model} == {forget} own /\\ x === s)\n" +
+            $"  | None -> {pInv} s #{Perm} {Model}");
+
+        var w = "(reveal w)";
+        var vw = $"({viewOf} {w})";
+        parts.Code(
+            $"fn {Names.TryDowncastFrom(c.Name, parent.Name)}{tb.Implicit} (s: {pSelf})" +
+            $" (#{Perm}: perm) (#{Model}: erased {pModel})\n" +
+            $"  requires {pInv} s #{Perm} {Model}\n" +
+            $"  returns  r: option {self}\n" +
+            $"  ensures  {post}{pa} s {Perm} (reveal {Model}) r",
+            "{\n" +
+            $"  {pMod}.{Names.ClassIndex(parent.Name)} s #{Perm} #{Model};\n" +
+            $"  with {Obj}. assert ({pInvAt} s (hide {Obj}) {Perm} {Model});\n" +
+            $"  {pMod}.{Names.ClassElimAt(parent.Name)} s (hide {Obj}) #{Perm} #{Model};\n" +
+            $"  let ob = {pMod}.{Names.ClassObjAt(parent.Name)} s (hide {Obj});\n" +
+            $"  {pMod}.{Names.ClassIntroAt(parent.Name)} s (hide {Obj}) #{Perm} #{Model};\n" +
+            $"  let k = CAs.try_recover #(u: unit {{ {built}{pa} ob }}) #unit #(hide ()) (Dn.mkdyn ());\n" +
+            "  match k {\n" +
+            "    Some u -> {\n" +
+            $"      let w = FStar.IndefiniteDescription.indefinite_description_tot ({obj})\n" +
+            $"                (fun o -> ob == {viewOf} o);\n" +
+            $"      rewrite ({pInvAt} s (hide {Obj}) {Perm} {Model})\n" +
+            $"           as ({pInvAt} s (hide {vw}) {Perm} {Model});\n" +
+            $"      {pMod}.{Names.ClassElimAt(parent.Name)} s (hide {vw}) #{Perm} #{Model};\n" +
+            $"      rewrite ({vw}.pkg.inv {vw}.rep {Perm} {Model})" +
+            $" as ({asBase} {w}.pkg {w}.rep {Perm} {Model});\n" +
+            $"      unfold ({asBase} {w}.pkg {w}.rep {Perm} {Model});\n" +
+            $"      with own. assert ({w}.pkg.inv {w}.rep {Perm} own);\n" +
+            $"      {Names.ClassIntroAt(c.Name)} s w #{Perm} #own;\n" +
+            $"      {Names.ClassForgetImpl(c.Name)} s w #{Perm} #own;\n" +
+            $"      fold ({post}{pa} s {Perm} (reveal {Model}) (Some s));\n" +
+            "      Some s\n" +
+            "    }\n" +
+            "    None -> {\n" +
+            $"      {pMod}.{Names.ClassForgetImpl(parent.Name)} s (hide {Obj}) #{Perm} #{Model};\n" +
+            $"      fold ({post}{pa} s {Perm} (reveal {Model}) None);\n" +
+            $"      None #({self})\n" +
+            "    }\n" +
+            "  }\n" +
+            "}");
+
+        var fo = $"({forget} (reveal own))";
+        var vo = $"({viewOf} {Obj})";
+        parts.Code(
+            $"ghost fn {Names.RestoreTo(c.Name, parent.Name)}{tb.Implicit} (s: {pSelf}) (x: {self})" +
+            $" (#{Perm}: perm) (#own: erased {model})\n" +
+            $"  requires {inv} x #{Perm} (reveal own) ** pure (x === s)\n" +
+            $"  ensures  {pInv} s #{Perm} {fo}",
+            "{\n" +
+            $"  {Names.ClassIndex(c.Name)} x #{Perm} #own;\n" +
+            $"  with {Obj}. assert ({Names.ClassInvAt(c.Name)} x (hide {Obj}) {Perm} (reveal own));\n" +
+            $"  {Names.ClassElimAt(c.Name)} x (hide {Obj}) #{Perm} #own;\n" +
+            $"  fold ({asBase} {Obj}.pkg {Obj}.rep {Perm} {fo});\n" +
+            $"  rewrite ({asBase} {Obj}.pkg {Obj}.rep {Perm} {fo}) as ({vo}.pkg.inv {vo}.rep {Perm} {fo});\n" +
+            $"  {pMod}.{Names.ClassIntroAt(parent.Name)} s (hide {vo}) #{Perm} #{fo};\n" +
+            $"  {pMod}.{Names.ClassForgetImpl(parent.Name)} s (hide {vo}) #{Perm} #{fo};\n" +
+            "}");
     }
 
     /// <summary>
@@ -965,7 +1079,102 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
             "  r\n" +
             "}");
 
+        if (defaults.IsEmpty) EmitLeafTryCast(parts, c, parent);
+
         return (parts.Iface.ToString(), parts.Impl.ToString());
+    }
+
+    /// <summary>
+    /// R9.22. The downcast that a runtime type test guards, for a leaf. Unlike R9.16 it
+    /// takes the plain invariant: the object record is whatever the reference denotes, and
+    /// <c>try_recover</c> is asked whether that record is one this leaf built. The question
+    /// is posed at a refinement of <c>unit</c>, so the only thing a "yes" can carry is the
+    /// refinement — and it is true exactly when the CLR says yes, because every record of
+    /// this class seen at the parent is <c>obj_of x</c> (R9.14). A table with
+    /// <c>has_default</c> binders is not fixed by the parent resource's type, so for it
+    /// the refinement would name one instance among several and the test is not emitted.
+    /// </summary>
+    private static void EmitLeafTryCast(Parts parts, IrClass c, IrClass parent)
+    {
+        var tb = TypeBinders.Of(c);
+        var mod = Names.ClassModule(c.Name);
+        var self = tb.App($"{mod}.{Names.ClassType(c.Name)}");
+        var model = tb.App($"{mod}.{Names.ClassModel(c.Name)}");
+        var inv = $"{mod}.{Names.ClassInv(c.Name)}";
+        var forget = $"{mod}.{Names.ClassForget(c.Name)}";
+        var pMod = Names.ClassModule(parent.Name);
+        var asBase = $"{mod}.{Names.ClassAsBase(c.Name, parent.Name)}";
+        var pModel = ParentType(c, Names.ClassModel(parent.Name));
+        var pObj = ParentType(c, Names.ClassObj(parent.Name));
+        var pSelf = ParentType(c, Names.ClassType(parent.Name));
+        var pInv = $"{pMod}.{Names.ClassInv(parent.Name)}";
+        var pInvAt = $"{pMod}.{Names.ClassInvAt(parent.Name)}";
+        var pIs = $"{pMod}.{Names.ClassIs(parent.Name)}";
+        var objOf = Names.ClassObjOf(c.Name);
+        var built = Names.TryDowncastFrom(c.Name, parent.Name) + "_is";
+        var post = Names.TryDowncastPost(c.Name, parent.Name);
+        var pa = $"{tb.ImplicitArguments}";
+
+        parts.Shared(
+            $"let {built}{tb.Implicit} (ob: {pObj}) : prop =\n" +
+            $"  exists (x: {self}). ob == {objOf} x");
+
+        var postSig = $"{post}{tb.Implicit} (s: {pSelf}) ({Perm}: perm) ({Model}: {pModel})" +
+                      $" (r: option {self}) : slprop";
+        parts.Shared(
+            $"let {postSig} =\n" +
+            "  match r with\n" +
+            $"  | Some x -> exists* (own: {model}). {inv} x #{Perm} own **\n" +
+            $"      pure ({Model} == {forget} own /\\ {pIs} s ({objOf} x))\n" +
+            $"  | None -> {pInv} s #{Perm} {Model}");
+
+        parts.Code(
+            $"fn {Names.TryDowncastFrom(c.Name, parent.Name)}{tb.Implicit} (s: {pSelf})" +
+            $" (#{Perm}: perm) (#{Model}: erased {pModel})\n" +
+            $"  requires {pInv} s #{Perm} {Model}\n" +
+            $"  returns  r: option {self}\n" +
+            $"  ensures  {post}{pa} s {Perm} (reveal {Model}) r",
+            "\n{\n" +
+            $"  {pMod}.{Names.ClassIndex(parent.Name)} s #{Perm} #{Model};\n" +
+            $"  with {Obj}. assert ({pInvAt} s (hide {Obj}) {Perm} {Model});\n" +
+            $"  {pMod}.{Names.ClassElimAt(parent.Name)} s (hide {Obj}) #{Perm} #{Model};\n" +
+            $"  let ob = {pMod}.{Names.ClassObjAt(parent.Name)} s (hide {Obj});\n" +
+            $"  {pMod}.{Names.ClassIntroAt(parent.Name)} s (hide {Obj}) #{Perm} #{Model};\n" +
+            $"  let k = CAs.try_recover #(u: unit {{ {built}{pa} ob }}) #unit #(hide ()) (Dn.mkdyn ());\n" +
+            "  match k {\n" +
+            "    Some u -> {\n" +
+            $"      let w = FStar.IndefiniteDescription.indefinite_description_tot ({self})\n" +
+            $"                (fun x -> ob == {objOf} x);\n" +
+            $"      rewrite ({pInvAt} s (hide {Obj}) {Perm} {Model})\n" +
+            $"           as ({pInvAt} s (hide ({objOf} (reveal w))) {Perm} {Model});\n" +
+            $"      let x = {Names.DowncastFrom(c.Name, parent.Name)} s #w #{Perm} #{Model};\n" +
+            $"      unfold ({asBase} x #{Perm} {Model});\n" +
+            $"      fold ({post}{pa} s {Perm} (reveal {Model}) (Some x));\n" +
+            "      Some x\n" +
+            "    }\n" +
+            "    None -> {\n" +
+            $"      {pMod}.{Names.ClassForgetImpl(parent.Name)} s (hide {Obj}) #{Perm} #{Model};\n" +
+            $"      fold ({post}{pa} s {Perm} (reveal {Model}) None);\n" +
+            $"      None #({self})\n" +
+            "    }\n" +
+            "  }\n" +
+            "}");
+
+        // R9.22. The way back, at the end of the branch the test guarded. It is R9.15a
+        // with the reference already in hand, so it is ghost: no new reference is made.
+        var fo = $"({forget} (reveal own))";
+        var rec = $"({objOf} x)";
+        parts.Code(
+            $"ghost fn {Names.RestoreTo(c.Name, parent.Name)}{tb.Implicit} (s: {pSelf}) (x: {self})" +
+            $" (#{Perm}: perm) (#own: erased {model})\n" +
+            $"  requires {inv} x #{Perm} (reveal own) ** pure ({pIs} s {rec})\n" +
+            $"  ensures  {pInv} s #{Perm} {fo}",
+            "\n{\n" +
+            $"  fold ({asBase} x #{Perm} {fo});\n" +
+            $"  rewrite ({asBase} x #{Perm} {fo}) as ({rec}.pkg.inv {rec}.rep {Perm} {fo});\n" +
+            $"  {pMod}.{Names.ClassIntroAt(parent.Name)} s (hide {rec}) #{Perm} #{fo};\n" +
+            $"  {pMod}.{Names.ClassForgetImpl(parent.Name)} s (hide {rec}) #{Perm} #{fo};\n" +
+            "}");
     }
 
     /// <summary>

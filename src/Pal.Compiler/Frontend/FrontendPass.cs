@@ -2186,6 +2186,7 @@ public static partial class FrontendPass
                 case IrSpanWrap sw: Walk(sw.Span); Walk(sw.Ctor); return;
                 case IrContents ct: Walk(ct.Array); return;
                 case IrEnumOp eo: Walk(eo.Source); foreach (var a in eo.Args) Walk(a); return;
+                case IrClassTest ctest: Walk(ctest.Source); return;
                 case IrQuantifier q: Walk(q.Body); return;
                 case IrCall call: foreach (var a in call.Args) Walk(a); return;
                 case IrSeqOp so: foreach (var a in so.Args) Walk(a); return;

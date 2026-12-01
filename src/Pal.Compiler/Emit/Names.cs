@@ -303,6 +303,17 @@ public static class Names
     public static string DowncastFrom(string name, string baseName) =>
         "class_" + name + "__from_" + baseName;
 
+    /// <summary>R9.22. Opening the plain invariant at *some* object record, unnamed.</summary>
+    public static string ClassIndex(string name) => "class_" + name + "__index";
+
+    /// <summary>R9.22. The runtime-tested downcast, its postcondition, and the way back.</summary>
+    public static string TryDowncastFrom(string name, string baseName) =>
+        "class_" + name + "__try_from_" + baseName;
+    public static string TryDowncastPost(string name, string baseName) =>
+        TryDowncastFrom(name, baseName) + "_post";
+    public static string RestoreTo(string name, string baseName) =>
+        "class_" + name + "__restore_" + baseName;
+
     /// <summary>
     /// A member's own name, undoing the type qualifier <c>Naming.Of</c> prefixes. The
     /// qualifier is what keeps two classes' <c>Area</c> methods in distinct modules; the

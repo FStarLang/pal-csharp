@@ -919,6 +919,20 @@ public sealed record IrEnumOp(IrLoc Loc, EnumOpKind Op, IrExpr Source, Immutable
     public bool ScalarObservation { get; init; }
 }
 
+/// <summary>
+/// R9.22. One step of a runtime type test on a hierarchy reference: the test itself
+/// (<see cref="ClassTestKind.Matches"/>, a condition), taking the derived reference in the
+/// branch that passed (<c>Open</c>), giving the base reference back at its end
+/// (<c>Close</c>), and taking the base reference back in the branch that failed (<c>Miss</c>).
+/// </summary>
+public enum ClassTestKind { Matches, Open, Close, Miss }
+
+public sealed record IrClassTest(IrLoc Loc, ClassTestKind Op, IrVar Source, IrClassType Target) : IrExpr(Loc)
+{
+    /// <summary>For <c>Close</c>: the derived local being given back.</summary>
+    public string? Derived { get; init; }
+}
+
 public sealed record IrBreak(IrLoc Loc) : IrStmt(Loc)
 {
     /// <summary>R26.2. The <c>break</c> a <c>return</c> inside a loop was rewritten to.</summary>

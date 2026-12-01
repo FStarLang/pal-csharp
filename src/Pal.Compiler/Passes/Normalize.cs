@@ -725,6 +725,7 @@ public static class Normalize
             case IrArrayBinarySearch bs: Free(bs.Array, into); Free(bs.Start, into); Free(bs.Count, into); Free(bs.Item, into); Free(bs.Comparer, into); return;
             case IrContents ct: Free(ct.Array, into); return;
             case IrEnumOp eo: Free(eo.Source, into); foreach (var a in eo.Args) Free(a, into); return;
+            case IrClassTest ct2: Free(ct2.Source, into); return;
             case IrSeqOp s: foreach (var a in s.Args) Free(a, into); return;
             case IrListOp lo: foreach (var a in lo.Args) Free(a, into); return;
             case IrSpecOp so: foreach (var a in so.Args) Free(a, into); return;

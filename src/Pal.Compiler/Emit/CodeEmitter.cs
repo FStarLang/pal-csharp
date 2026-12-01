@@ -3125,6 +3125,100 @@ public sealed class CodeEmitter(
     private readonly List<(int Depth, string Text, Slot? Owner)> _unlends = [];
     private readonly HashSet<string> _nominalSnapshots = [];
     private readonly Dictionary<string, Slot> _castSources = [];
+
+    /// <summary>R9.22. A runtime type test's result binder, the module defining its downcast, and its edge.</summary>
+    private sealed record ClassTestResult(string Result, string Host, IrClassType From, IrClassType Target, Slot Source, string Model);
+    private readonly Dictionary<string, ClassTestResult> _classTestResults = [];
+    private readonly Dictionary<string, ClassTestResult> _classTests = [];
+
+    private static string TypeArgs(IrClassType t) => string.Concat(t.TypeArguments.Select(a => $" #{Types.Atom(a)}"));
+
+    /// <summary>R9.22. Names the option the test returned, then opens the postcondition at it.</summary>
+    private void UnfoldClassTest(ClassTestResult tested, string source, string option)
+    {
+        var perm = FreshValue("p");
+        var model = FreshValue("m");
+        Line($"rewrite each {tested.Result} as {option};");
+        var post = $"{tested.Host}.{Names.TryDowncastPost(tested.Target.Name, tested.From.Name)}{TypeArgs(tested.Target)} " +
+            $"{source} {perm} {model} {option}";
+        Line($"with {perm} {model}. assert ({post});");
+        Line($"unfold ({post});");
+    }
+
+    /// <summary>
+    /// R9.22. One step of a runtime type test on a hierarchy reference (see
+    /// <see cref="IrClassTest"/>). The test is <c>try_from</c>; which case it took is read
+    /// off its option, and the branch that passed gives the base reference back with
+    /// <c>restore</c>.
+    /// </summary>
+    private string ClassTest(IrClassTest ct)
+    {
+        switch (ct.Op)
+        {
+            case ClassTestKind.Matches:
+            {
+                var from = (IrClassType)ct.Source.Type!;
+                if (Lookup(ct.Source.Name) is not { Kind: SlotKind.Object, Index: null, Sub: null, ViewBase: null } source)
+                {
+                    diagnostics.Error("PALCS0866", ct.Loc,
+                        $"A runtime type test needs `{ct.Source.Name}` to own its object at its own class's invariant.");
+                    return "false";
+                }
+                if (classes is null || !classes.TryGetValue(ct.Target.Name, out var declaration) ||
+                    declaration.BaseClass != from.Name)
+                {
+                    diagnostics.Error("PALCS0866", ct.Loc,
+                        $"`{ct.Target.Name}` is not a translated subclass of `{from.Name}`.");
+                    return "false";
+                }
+                if (!declaration.IsAbstract && methods is not null &&
+                    !IrHierarchy.VtableDefaults(declaration, methods.Values).IsEmpty)
+                {
+                    diagnostics.Error("PALCS0866", ct.Loc,
+                        $"`{ct.Target.Name}`'s methods need a default value of a type parameter the base " +
+                        "reference does not determine, so a runtime test cannot recover its vtable.");
+                    return "false";
+                }
+                var host = declaration.IsAbstract ? Names.ClassModule(ct.Target.Name) : Names.VtblModule(ct.Target.Name);
+                var model = FreshValue(ct.Source.Name);
+                Line($"with {model}. assert ({source.Resource(model)});");
+                var k = Fresh();
+                Line($"let {k} = {host}.{Names.TryDowncastFrom(ct.Target.Name, from.Name)}{TypeArgs(ct.Target)} {source.Binder};");
+                _classTestResults[ct.Source.Name] = new ClassTestResult(k, host, from, ct.Target, source, model);
+                return $"(Some? {k})";
+            }
+            case ClassTestKind.Miss:
+            {
+                // The arm that passed may have ended the method; this one holds the base reference.
+                var tested = _classTestResults[ct.Source.Name];
+                _slots[ct.Source.Name] = tested.Source;
+                UnfoldClassTest(tested, tested.Source.Binder, "None");
+                return "()";
+            }
+            case ClassTestKind.Close when ct.Derived is { } derived && _castSources.TryGetValue(derived, out var saved):
+            {
+                var tested = _classTests[derived];
+                var held = Lookup(derived)!;
+                Line($"{tested.Host}.{Names.RestoreTo(tested.Target.Name, tested.From.Name)}{TypeArgs(tested.Target)} " +
+                     $"{saved.Binder} {held.Binder};");
+                // A shared reference's model cannot have moved, but `restore` hands the base
+                // back at the derived model forgotten; say which model that is.
+                if (saved.Fraction is not null)
+                {
+                    var back = FreshValue(ct.Source.Name);
+                    Line($"with {back}. assert ({saved.Resource(back)});");
+                    Line($"rewrite ({saved.Resource(back)}) as ({saved.Resource(tested.Model)});");
+                }
+                _slots.Remove(derived);
+                _slots[ct.Source.Name] = saved;
+                _castSources.Remove(derived);
+                return "()";
+            }
+            default:
+                diagnostics.Error("PALCS0866", ct.Loc, "This runtime type test step has no open test to close.");
+                return "()";
+        }
+    }
     private int _statementDepth;
 
     private void Statement(IrStmt stmt, MethodPlan plan)
@@ -3255,6 +3349,22 @@ public sealed class CodeEmitter(
                     return;
                 }
                 _slots[d.Name] = new Slot(d.Name, d.Type, SlotKind.Value, pbinder);
+                return;
+            }
+
+            // R9.22. The branch where a runtime type test passed: the option the test
+            // returned is the derived object, and the base reference is lent to it.
+            case IrLocalDecl { Type: IrClassType derivedType, Init: IrClassTest { Op: ClassTestKind.Open } open } d
+                when _classTestResults.TryGetValue(open.Source.Name, out var tested):
+            {
+                var sourceSlot = Lookup(open.Source.Name)!;
+                var binder = Names.Local(d.Name);
+                Line($"let {binder} = Some?.v {tested.Result};");
+                UnfoldClassTest(tested, sourceSlot.Binder, $"(Some {binder})");
+                _slots.Remove(open.Source.Name);
+                _castSources[d.Name] = sourceSlot;
+                _classTests[d.Name] = tested;
+                _slots[d.Name] = new Slot(d.Name, derivedType, SlotKind.Object, binder) { Fraction = sourceSlot.Fraction };
                 return;
             }
 
@@ -6305,6 +6415,9 @@ public sealed class CodeEmitter(
                     : $"({so.Function} {string.Join(" ", operands)})";
             }
 
+            case IrClassTest ct:
+                return ClassTest(ct);
+
             // R34.3, R34.6. An enumerable's count; an enumerator's start, step and item.
             case IrEnumOp eo:
             {
@@ -7001,6 +7114,13 @@ public sealed class CodeEmitter(
         // R14.5. A nullary generic method still takes unit after its type arguments,
         // forcing the trailing implicit evidence to elaborate before invocation.
         var tyArgs = call.TypeArguments.Select(Types.Atom).ToImmutableArray();
+        // R9.18. A wrapper at the receiver's static class is in that class's parameters,
+        // which need not be the declaring class's: `MiddleSlot<A, B> : Slot<B, A>`.
+        if (owner is not null && declared is not null && owner != declared && classes is not null &&
+            classes.TryGetValue(declared, out var declaring) && call.Args is [{ Type: IrClassType receiverType }, ..] &&
+            receiverType.Name == owner && call.TypeArguments.Length >= declaring.TypeParameters.Length)
+            tyArgs = [.. receiverType.TypeArguments.Select(Types.Atom),
+                .. tyArgs.Skip(declaring.TypeParameters.Length)];
         if (args.Length > 0 && args[0].StartsWith("#", StringComparison.Ordinal))
         {
             // Capability arguments can explicitly instantiate their ghost model

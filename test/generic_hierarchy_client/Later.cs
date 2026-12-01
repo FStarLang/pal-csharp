@@ -63,6 +63,32 @@ public static class LaterClient
         }
     }
 
+    // R9.22 across units: this unit's leaf is tested for, and the earlier unit's tests,
+    // compiled before ArrayCell existed, are run on it.
+    [Ensures("Pal.Same(slot.Item, value)")]
+    public static void SetArray<T, Tag>(Slot<T, Tag> slot, T value)
+    {
+        if (slot is ArrayCell<T, Tag> cell)
+        {
+            cell.Replace(value);
+        }
+        else
+        {
+            slot.Replace(value);
+        }
+    }
+
+    [Ensures("Result == third")]
+    public static int TypeTests(int first, int second, int third)
+    {
+        Slot<int, bool> cell = new ArrayCell<int, bool>(first);
+        TypeTestClients.SetLeaf(cell, second);
+        Pal.Assert(cell.Item == second);
+        SetArray(cell, third);
+        bool deep = TypeTestClients.IsDeep(cell);
+        return cell.Read();
+    }
+
     [Ensures("Result == oldValue")]
     public static int Run(int oldValue, int newValue)
     {

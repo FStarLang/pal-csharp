@@ -3879,6 +3879,45 @@ virtuals with bodies, an override at each level, a method added at the deepest l
 written open hierarchy whose constructors take two arguments, pass an *expression* to
 `base`, and chain through the middle level — and it passes with no emitter change.
 
+**R9.22 — A type test that may fail is `try_recover`, the one assumption beyond R9.13.**
+R9.16 needs the ghost index that names the object; an open-world `x is C c` has none,
+because a subclass declared in another assembly may stand behind `x`.
+`Pulse.Lib.CSharp.Assumptions.try_recover` models the CLR header test: it returns
+`Some y` only when the requested type equals the stored type and `y` is the stored value,
+and on `None` it says nothing. It stays in `stt` (it reads the header), and it is
+consistent: the always-`None` computation inhabits it
+(`test/pulse_facts/OpenWorldCastFacts.fst`, `try_recover_never`).
+
+The translation instantiates it at a *refinement of `unit`* whose predicate is "this
+base-level object is a `C`": `exists x. ob == class_C__obj_of x` for a leaf,
+`exists o. ob == class_C__view o` for an intermediate class. On `Some`, the refinement
+gives the witness that R9.16's `from_P` needs; on `None`, the base's invariant is
+returned untouched. Faithfulness is the obligation the emitter discharges: every runtime
+`C` object seen at `P` is built by `obj_of`/`view` (R9.14, R9.18), so a CLR "yes" makes
+the refinement true, and the two `unit` types equal in the model. A test that answers
+"no" when the answer is "yes" is safe; the reverse cannot be produced by the emitter.
+Like C#'s `is`, this breaks parametricity in code that tests types; F\*'s logic does not
+assume parametricity.
+
+*The statement form.* The translated source is the statement `if (x is C c) S1 [else S2]`,
+where `x` is a parameter or local of a non-`sealed` class with a model, not `ref` and not
+`[Exactly]`, and `C` is a strict subclass whose chain all has models. Each class has a
+`class_C__try_from_P` (the leaf's in `Vtbl_C`, an intermediate's in `Class_C`) and a
+`class_C__restore_P`. On `Some`, `x`'s invariant is *lent* to `c`: `S1` works on `c` (and
+on `c`'s models), and the closing `restore_P`, also inserted before every `return` in
+`S1`, gives `x` back at the model `c` reached. When `x` is read-only (`[Frac]`), the
+model it gets back is rewritten to the one it had before the test. On `None`, `S2` runs
+with `x` untouched. A test more than one edge down becomes one nested test per edge.
+PALCS0866 refuses the cases this does not cover:
+- a use of `x` inside `S1`, including in a contract or assertion (use `c` instead);
+- a test more than one edge down that has an `else`;
+- a test inside a loop, `try`, or a block with `throw`, `goto`, or a `break`/`continue`
+  that leaves it;
+- a leaf with vtable defaults (its `try_from` is not emitted).
+A bare `x is C` expression is still PALCS0627. The tests are the `TypeTestClients` in
+`test/generic_hierarchy/Cells.cs`. They are checked by proof, by three mutation controls
+in `checks.py`, and against the CLR in `runtime.py`.
+
 ### 9.12 Status
 
 

@@ -2760,6 +2760,7 @@ public sealed partial class ExprLowerer(SemanticModel model, WellKnown known, Di
             IrNewArray n => n.Source is { } src ? [n.Length, src] : [n.Length],
             IrContents c => [c.Array],
             IrEnumOp e => [e.Source, .. e.Args],
+            IrClassTest e => [e.Source],
             IrSpanCreate sc => [sc.Source, .. new[] { sc.Start, sc.Length }.OfType<IrExpr>()],
             IrSpanWrap sw => [sw.Span, sw.Ctor],
             IrSeqOp s => s.Args,

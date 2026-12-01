@@ -162,3 +162,61 @@ public static class CellClients
         return Update(cell, newValue);
     }
 }
+
+public static class TypeTestClients
+{
+    [Ensures("Pal.Same(slot.Item, value)")]
+    public static void SetLeaf<T, Tag>(Slot<T, Tag> slot, T value)
+    {
+        if (slot is DirectCell<T, Tag> cell)
+        {
+            cell.Replace(value);
+        }
+        else
+        {
+            slot.Replace(value);
+        }
+    }
+
+    [Ensures("Pal.Same(slot.Item, value)")]
+    public static void SetMiddle<T, Tag>(Slot<T, Tag> slot, T value)
+    {
+        if (slot is MiddleSlot<Tag, T> middle)
+        {
+            middle.Replace(value);
+        }
+        else
+        {
+            slot.Replace(value);
+        }
+    }
+
+    [Ensures("Pal.Same(slot.Item, Old(slot.Item))")]
+    public static bool IsDeep<T, Tag>([Frac("p")] Slot<T, Tag> slot)
+    {
+        if (slot is DeepCell<Tag, T> deep)
+        {
+            T seen = deep.Read();
+            Pal.Assert(Pal.Same(seen, deep.Item));
+            return true;
+        }
+        return false;
+    }
+
+    [Ensures("Result == newValue")]
+    public static int Client(int oldValue, int newValue)
+    {
+        Slot<int, bool> cell = new DirectCell<int, bool>(oldValue);
+        SetLeaf(cell, newValue);
+        return cell.Read();
+    }
+
+    [Ensures("Result == newValue")]
+    public static int DeepClient(int oldValue, int newValue)
+    {
+        Slot<int, bool> cell = new DeepCell<bool, int>(oldValue);
+        SetMiddle(cell, newValue);
+        bool deep = IsDeep(cell);
+        return cell.Read();
+    }
+}

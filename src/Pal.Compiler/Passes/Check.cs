@@ -676,6 +676,7 @@ public static class Check
             IrArrayBinarySearch b => [b.Array, b.Start, b.Count, b.Item, b.Comparer],
             IrContents c => [c.Array],
             IrEnumOp e => [e.Source, .. e.Args],
+            IrClassTest e => [e.Source],
             IrSpanCreate sc => [sc.Source, .. new[] { sc.Start, sc.Length }.OfType<IrExpr>()],
             IrSpanWrap sw => [sw.Span, sw.Ctor],
             IrSeqOp s => s.Args,

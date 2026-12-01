@@ -503,6 +503,7 @@ public sealed class PulseEmitter(DiagnosticBag diagnostics)
                     new Provenance(Names.ClassInv(ab.Name), decl.Loc),
                     new Provenance(Names.ClassInvAt(ab.Name), decl.Loc),
                     new Provenance(Names.ClassForgetImpl(ab.Name), decl.Loc),
+                    new Provenance(Names.ClassIndex(ab.Name), decl.Loc),
                     new Provenance(Names.ClassBox(ab.Name), decl.Loc),
                     new Provenance(Names.ClassIs(ab.Name), decl.Loc),
                     new Provenance(Names.ClassRef(ab.Name), decl.Loc),
@@ -539,6 +540,10 @@ public sealed class PulseEmitter(DiagnosticBag diagnostics)
                         new Provenance(Names.UpcastToAt(ab.Name, sup), decl.Loc),
                         new Provenance(Names.UpcastTo(ab.Name, sup), decl.Loc),
                         new Provenance(Names.DowncastFrom(ab.Name, sup), decl.Loc),
+                        new Provenance(Names.TryDowncastFrom(ab.Name, sup) + "_is", decl.Loc),
+                        new Provenance(Names.TryDowncastPost(ab.Name, sup), decl.Loc),
+                        new Provenance(Names.TryDowncastFrom(ab.Name, sup), decl.Loc),
+                        new Provenance(Names.RestoreTo(ab.Name, sup), decl.Loc),
                         .. Visible(_classes[sup]).Select(v =>
                             new Provenance(
                                 Names.ClassPkgSlot(ab.Name, Names.Member(v.Name, v.DeclaringClass!)), v.Loc)),
@@ -675,6 +680,15 @@ public sealed class PulseEmitter(DiagnosticBag diagnostics)
                         new Provenance(Names.ClassObjOf(leaf.Name), decl.Loc),
                         new Provenance(Names.UpcastToAt(leaf.Name, baseName), decl.Loc),
                         new Provenance(Names.DowncastFrom(leaf.Name, baseName), decl.Loc),
+                        // R9.22. The runtime-tested downcast, for a leaf without defaults.
+                        .. !IrHierarchy.VtableDefaults(leaf, overrides).IsEmpty
+                            ? ImmutableArray<Provenance>.Empty :
+                            [
+                                new Provenance(Names.TryDowncastFrom(leaf.Name, baseName) + "_is", decl.Loc),
+                                new Provenance(Names.TryDowncastPost(leaf.Name, baseName), decl.Loc),
+                                new Provenance(Names.TryDowncastFrom(leaf.Name, baseName), decl.Loc),
+                                new Provenance(Names.RestoreTo(leaf.Name, baseName), decl.Loc),
+                            ],
                     ],
                 });
             }
@@ -2698,6 +2712,7 @@ public sealed class PulseEmitter(DiagnosticBag diagnostics)
                 case IrField f: CollectExpr(f.Receiver); return;
                 case IrContents ct: CollectExpr(ct.Array); return;
                 case IrEnumOp eo: CollectExpr(eo.Source); foreach (var a in eo.Args) CollectExpr(a); return;
+                case IrClassTest ctest: CollectExpr(ctest.Source); return;
                 case IrSeqOp s: foreach (var a in s.Args) CollectExpr(a); return;
                 case IrListOp l2: foreach (var a in l2.Args) CollectExpr(a); return;
                 case IrSpecOp so: foreach (var a in so.Args) CollectExpr(a); return;

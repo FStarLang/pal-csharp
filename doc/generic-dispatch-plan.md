@@ -2,10 +2,11 @@
 
 Status: M0's standalone foundations and M1's generic value-slot hierarchy
 translation and M2's resource/exception slots are implemented, with the checked
-scope recorded below and in `doc/translation.md` section 40. M3 has checked
-inherited bodies, self/base calls, later-unit concrete inheritance, and
-constructor-time virtual calls at valid receiver states. Its open-world cast
-and remaining inheritance-shape gates remain open.
+scope recorded below and in `doc/translation.md` section 40. M3 is
+implemented: inherited bodies, self/base calls, later-unit concrete
+inheritance, constructor-time virtual calls at valid receiver states, and
+runtime-tested downcasts `if (x is C c)` (R9.22), with the limits recorded in
+its section.
 Borrowed/interface integration (M4) and SortedSet migration (M5-M6) remain
 pending. SortedSet's caller restrictions are not yet removed.
 
@@ -262,16 +263,16 @@ initializers execute before the base constructor, and a negative control rejects
 an invalid field value observed by the virtual call. Such calls must establish
 the receiver invariant at the call point; there is no invented partial-object
 contract. Arbitrary unknown-type casts and the remaining inheritance-shape
-audit are still pending; this is not yet the M3 exit gate.
+audit were pending at that point.
 
-The open-world cast gate currently blocks completion of M3 and the dependent
-migration. `OpenWorldTypeTest.cs` pins an explicit refusal rather than turning
+The open-world cast gate blocked completion of M3 and the dependent
+migration until R9.22 below. `OpenWorldTypeTest.cs` pins an explicit refusal rather than turning
 an unknown dynamic type into `false`. The current `Assumptions.recover` operation
 requires an already-known erased witness and its `mkdyn` equation; it does not
 perform a nominal type test. `TypeTest.unbox` supplies only a boxing equation,
 and that model deliberately does not make boxing injective. Consequently it
 cannot justify transferring an arbitrary receiver's ownership to the unboxed
-value. A checked nominal cast-evidence package is needed before implementing
+value. A checked nominal cast-evidence package was needed before implementing
 general tests/downcasts. Adding an identity/injectivity axiom or assuming the
 test outcome would violate this plan's trust boundary; neither is done here.
 
@@ -309,6 +310,19 @@ disjointness is not provable.
 
 Exit gate: runtime and proof results agree on dispatch traces and identity,
 including an implementation added in a separate unit.
+
+Implemented (R9.22). `if (x is C c) S1 [else S2]` lowers to the trusted
+`try_recover` through per-class `class_C__try_from_P`/`class_C__restore_P`
+helpers. On success `x`'s ownership is lent to `c` for `S1` and restored at the
+model `c` reached; on failure `x` is untouched. A deep test becomes one nested
+test per edge. `TypeTestClients` in `test/generic_hierarchy/Cells.cs` covers
+leaf, intermediate, deep and read-only tests. `LaterClient.SetArray`/`TypeTests`
+test for a later-unit leaf and run the earlier unit's tests on it. Proof is
+backed by three mutation controls, two diagnostics cases, and CLR parity in
+`runtime.py`. The exit gate is met for these forms. Still refused, with
+PALCS0866/PALCS0627: a bare `x is C` expression, `as`, a test inside a loop or
+`try`, a deep test with `else`, a use of `x` inside the success arm, and a
+leaf with vtable defaults.
 
 ### M4. Borrowed implementations and enumerable/iterator integration
 

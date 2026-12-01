@@ -47,6 +47,15 @@ if (InheritedClients.Closed(8) != 8 || LaterClient.Inherit<int, bool>(12)[0] != 
     throw new Exception("closed or later implementation mismatch");
 if (ConstructionClients.Run(13) != 13 || new ImplicitLeaf().Read() != 17)
     throw new Exception("constructor-time virtual dispatch or initialization order mismatch");
+if (TypeTestClients.Client(1, 2) != 2 || TypeTestClients.DeepClient(3, 4) != 4 ||
+    TypeTestClients.IsDeep(new DirectCell<int, bool>(5)) || !TypeTestClients.IsDeep(new DeepCell<bool, int>(6)))
+    throw new Exception("runtime type test mismatch");
+Slot<int, bool> other = new IntegerCell(7);
+TypeTestClients.SetLeaf(other, 8);
+TypeTestClients.SetMiddle(other, 9);
+if (other.Read() != 9) throw new Exception("failed type test branch mismatch");
+if (LaterClient.TypeTests(10, 11, 12) != 12 || TypeTestClients.IsDeep(new ArrayCell<int, bool>(13)))
+    throw new Exception("separate-unit type test mismatch");
 Console.WriteLine("CLR inherited dispatch, constructor scopes, and identity passed.");
 """)
     checked = subprocess.run(

@@ -190,6 +190,7 @@ public sealed class ContractSubstitution(IReadOnlyDictionary<string, IrType> arg
                 Count = Expression(e.Count), Comparer = Expression(e.Comparer),
             },
             IrOrderBy e => e with { Source = Expression(e.Source), KeyType = Type(e.KeyType) },
+            IrClassTest e => e with { Source = (IrVar)Expression(e.Source), Target = (IrClassType)Type(e.Target) },
             IrEnumOp e => e with
             {
                 Source = Expression(e.Source), Args = Expressions(e.Args),

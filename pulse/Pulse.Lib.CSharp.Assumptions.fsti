@@ -42,3 +42,22 @@ let max_array_length : nat = pow2 31 - 1
 val recover (#a: Type u#a) (#x: FStar.Ghost.erased a)
             (d: FStar.Dyn.dyn { d == FStar.Dyn.mkdyn (FStar.Ghost.reveal x) })
   : Pulse.Lib.Core.stt a Pulse.Lib.Core.emp (fun y -> Pulse.Lib.Core.pure (y == FStar.Ghost.reveal x))
+
+/// R9.22. **The runtime type test.** `x is A` compares the runtime type in `x`'s object
+/// header with `A`. The test is modelled as a recovery at a type `a` that may fail: on
+/// success the stored value is returned at `a`, and `a` is the type it was stored at; on
+/// failure nothing is learnt. `None -> True` is deliberate, so F\*'s inability to refute a
+/// type equality never turns an unknown dynamic type into a failed test.
+///
+/// Consistency: the always-`None` computation inhabits this signature
+/// (`test/pulse_facts/OpenWorldCastFacts.fst`, `try_recover_never`). Faithfulness is an
+/// obligation on the caller: the translation calls it only where the CLR test succeeding
+/// implies `a == b` in the model (doc/translation.md R9.22), which relies on the CLR keeping
+/// generic type arguments at runtime. Like C#'s `is`, it breaks parametricity for code that
+/// performs type tests; F\*'s logic does not assume parametricity.
+val try_recover (#a: Type u#a) (#b: Type u#a) (#x: FStar.Ghost.erased b)
+                (d: FStar.Dyn.dyn { d == FStar.Dyn.mkdyn (FStar.Ghost.reveal x) })
+  : Pulse.Lib.Core.stt (option a) Pulse.Lib.Core.emp
+      (fun r -> Pulse.Lib.Core.pure (match r with
+        | Some y -> a == b /\ y === FStar.Ghost.reveal x
+        | None -> True))
