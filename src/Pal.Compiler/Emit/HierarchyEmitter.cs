@@ -1079,6 +1079,20 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
             "  r\n" +
             "}");
 
+        // R9.25. The same recovery as a ghost step, for a reference already in hand: a
+        // window's restore trade knows the record its reference denotes, and recovering
+        // the leaf's invariant from it makes no new reference.
+        var gRep = $"({Names.ClassObjOf(c.Name)} c)";
+        parts.Code(
+            $"ghost fn {Names.DowncastFromGhost(c.Name, parent.Name)}{tb.Implicit}{defaultBinders}" +
+            $" (s: {pSelf}) (c: {self}) (#{Perm}: perm) (#{Model}: erased {pModel})\n" +
+            $"  requires {pInvAt} s (hide {gRep}) {Perm} {Model}\n" +
+            $"  ensures  {asBase} c #{Perm} {Model}",
+            "\n{\n" +
+            $"  {pMod}.{Names.ClassElimAt(parent.Name)} s (hide {gRep}) #{Perm} #{Model};\n" +
+            $"  rewrite ({gRep}.pkg.inv {gRep}.rep {Perm} {Model}) as ({asBase} c #{Perm} {Model});\n" +
+            "}");
+
         if (defaults.IsEmpty) EmitLeafTryCast(parts, c, parent);
 
         return (parts.Iface.ToString(), parts.Impl.ToString());

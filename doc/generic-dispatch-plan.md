@@ -386,6 +386,21 @@ caller keeps the record and casts the leaf back. This is a prerequisite for
 restore: the lender has to know that the window it gets back is the one it
 lent. `WindowAgain`, `Twice` and `Fresh` in `test/borrowed_dispatch` verify it.
 
+Done since: a method can return a window onto its receiver at the window's base type
+(`translation.md`, R9.25). `[return: Lends("this")]` and `[Restores(P)]` give the caller a
+trade back to the owner, proved in the callee, so the caller never learns the window's
+class. `Plain<T>.Window` returns a `Cached<T>` as a `Store<T>`. `LendViewDispatch` runs the
+shared `Update` on it and restores the owner with the update visible. `LendViewDropped`
+drops it, and the owner is given back. Negative cases are in `test/diagnostics`
+(`Lends*`, `RestoresWithoutLends`). A false `[Restores]` fails in the callee, and leaving it
+out makes the clients fail.
+
+Still open for SortedSet's `GetViewBetween`:
+- a `virtual` lending method, which needs the trade in the slot contract;
+- a window class whose base has a spatial invariant, or whose constructor chains to `base(…)`;
+- a window used as a temporary rather than a local;
+- more than one upcast edge.
+
 ### M5. Migrate SortedSet's receiver hierarchy and contracts
 
 Depends on M1-M4 passing independently of the runtime sample.

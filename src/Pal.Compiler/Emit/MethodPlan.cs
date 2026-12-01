@@ -27,7 +27,8 @@ public sealed class MethodPlan
     /// </summary>
     public static bool Consumed(IrMethod method, IrParam p, IReadOnlyDictionary<string, IrMethod>? methods = null) =>
         p.Type is IrClassType &&
-        (p.Consumes || (method.IsConstructor && p.Name != Names.This && Stored(method, p.Name, methods, [])));
+        (p.Consumes || (method.LendsThis && p.Name == Names.This) ||
+         (method.IsConstructor && p.Name != Names.This && Stored(method, p.Name, methods, [])));
 
     /// <summary>
     /// R9.23. Whether an object parameter is held at its object record: a non-nullable
@@ -266,6 +267,10 @@ public sealed class MethodPlan
         };
         var slots = ImmutableDictionary.CreateBuilder<string, Slot>();
 
+        // R9.25. The receiver a lending method lends, as the restore trade names it.
+        Func<string, string>? lentOwner = null;
+        string? lentOwnerModel = null;
+        IrClassType? lentOwnerView = null;
         foreach (var p in method.Parameters)
         {
             var receiver = p.Name == Names.This ? receiverContract : null;
@@ -609,7 +614,7 @@ public sealed class MethodPlan
                     // R3.10c propagates the fraction into sub-object invariants, so
                     // without it no fractional owner could read its own parts.
                     var fraction = p.Fraction;
-                    if (fraction is null && p.Name == Names.This && !mutatedObjects.Contains(p.Name))
+                    if (fraction is null && p.Name == Names.This && !mutatedObjects.Contains(p.Name) && !method.LendsThis)
                         fraction = receiver?.Permission ?? Names.Permission(p.Name);
                     if (fraction is not null) ghostBinders.Add($"(#{fraction}: perm)");
                     var perm = fraction is null ? "" : $"#{fraction} ";
@@ -684,6 +689,12 @@ public sealed class MethodPlan
                     // has nowhere else to put one. Keeping the invariant in the
                     // postcondition would ask the caller to own the same object twice.
                     var consumed = Consumed(method, p, methods);
+                    if (consumed && method.LendsThis && p.Name == Names.This)
+                    {
+                        lentOwner = Owned;
+                        lentOwnerModel = modelType;
+                        lentOwnerView = seen;
+                    }
                     if (consumed)
                     {
                         post.Bind(p.Name, new Term($"(reveal {preModel})", TermKind.Math, seen));
@@ -864,9 +875,34 @@ public sealed class MethodPlan
             // R10.2. A method may return `C?`, and then what it owns is the nullable
             // invariant at full permission — the same conjunct R10.3a derives the non-null
             // one from. Nothing else about returning an object changes.
-            postResources.Add(
-                PulseEmitter.SubInvApp(built, Names.Result, "1.0R", resultModel));
-            postExistentials.Add(resultModel);
+            if (method.LendsThis && lentOwner is not null && !built.Nullable)
+            {
+                // R9.25. The window is held at its object record, and the receiver comes
+                // back from it by a trade: whatever the window's model when it is given
+                // up, the owner is returned at a model the `[Restores]` clauses relate to it.
+                var mod = Names.ClassModule(built.Name);
+                var obj = IndexBinder(Names.Result);
+                var windowModel = Types.Applied($"{mod}.{Names.ClassModel(built.Name)}", built.TypeArguments);
+                var restoreScope = new SpecScope(post) { ResultTerm = LentWindow };
+                restoreScope.Bind(Names.This, new Term(LentOwner, TermKind.Math, lentOwnerView));
+                var restores = method.Restores.Select(e => _spec.AsProp(_spec.Emit(e, restoreScope))).ToImmutableArray();
+                string At(string m) => $"{mod}.{Names.ClassInvAt(built.Name)} {Names.Result} (hide {obj}) 1.0R {m}";
+                postResources.Add(At(resultModel));
+                var lentBack = lentOwner(LentOwner);
+                var ownerModel = lentOwnerModel!;
+                postResources.Add(RestoreTrade(At(LentWindow), windowModel, lentBack, ownerModel, restores));
+                LentTrade = (window, index) => RestoreTrade(
+                    $"{mod}.{Names.ClassInvAt(built.Name)} {window} {index} 1.0R {LentWindow}",
+                    windowModel, lentBack, ownerModel, restores);
+                postExistentials.Add($"({obj}: {Types.Applied($"{mod}.{Names.ClassObj(built.Name)}", built.TypeArguments)})");
+                postExistentials.Add(resultModel);
+            }
+            else
+            {
+                postResources.Add(
+                    PulseEmitter.SubInvApp(built, Names.Result, "1.0R", resultModel));
+                postExistentials.Add(resultModel);
+            }
             if (method.IsConstructor) post.Bind(Names.This, new Term(resultModel, TermKind.Math, built));
         }
         else if (returnsArray)
@@ -972,6 +1008,28 @@ public sealed class MethodPlan
         _ = diagnostics;
     }
 
+
+    /// <summary>
+    /// R9.25. A lending method's restore trade, for the window bound to the first argument
+    /// at the object record the second names: what its body introduces before returning.
+    /// </summary>
+    public Func<string, string, string>? LentTrade { get; }
+
+    /// <summary>R9.25. The binders of the restore trade: the window's model as given up, and the owner's.</summary>
+    public const string LentWindow = "lent_window";
+    public const string LentOwner = "lent_owner";
+
+    /// <summary>
+    /// R9.25. <c>forall* w. window(w) @==> exists* o. owner(o) ** pure (restores w o)</c>:
+    /// the receiver a lending method lent, recovered from the window at any model.
+    /// </summary>
+    public static string RestoreTrade(string window, string windowModel, string owner, string ownerModel,
+        ImmutableArray<string> restores)
+    {
+        var back = restores.IsEmpty ? owner : $"{owner} ** pure ({SpecEmitter.Conjunction(restores)})";
+        return $"(forall* ({LentWindow}: {windowModel}). Pulse.Lib.Trade.trade ({window}) " +
+               $"(exists* ({LentOwner}: {ownerModel}). {back}))";
+    }
 
     /// <summary>R27.37. The scope key of the model of a returned struct's owned field.</summary>
     public static string OwnedResultKey(string field) => "$result." + field;

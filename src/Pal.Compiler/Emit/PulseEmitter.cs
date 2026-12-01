@@ -685,6 +685,7 @@ public sealed class PulseEmitter(DiagnosticBag diagnostics)
                         new Provenance(Names.ClassObjOf(leaf.Name), decl.Loc),
                         new Provenance(Names.UpcastToAt(leaf.Name, baseName), decl.Loc),
                         new Provenance(Names.DowncastFrom(leaf.Name, baseName), decl.Loc),
+                        new Provenance(Names.DowncastFromGhost(leaf.Name, baseName), decl.Loc),
                         // R9.22. The runtime-tested downcast, for a leaf without defaults.
                         .. !IrHierarchy.VtableDefaults(leaf, overrides).IsEmpty
                             ? ImmutableArray<Provenance>.Empty :

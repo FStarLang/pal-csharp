@@ -32,7 +32,8 @@ all: $(CACHE_DIR)/PulseFacts.fst.checked $(CACHE_DIR)/StructFacts.fst.checked \
      $(CACHE_DIR)/GenericIteratorDispatchFacts.fst.checked \
      $(CACHE_DIR)/DispatchDomainFacts.fst.checked \
      $(CACHE_DIR)/OpenWorldCastFacts.fst.checked \
-     $(CACHE_DIR)/LentWindowFacts.fst.checked
+     $(CACHE_DIR)/LentWindowFacts.fst.checked \
+     $(CACHE_DIR)/LentReturnFacts.fst.checked
 
 $(CACHE_DIR)/GenericDispatchFacts.fst.checked: GenericDispatchFacts.fst
 	@mkdir -p $(CACHE_DIR)
@@ -69,6 +70,10 @@ $(CACHE_DIR)/OpenWorldCastFacts.fst.checked: OpenWorldCastFacts.fst
 $(CACHE_DIR)/LentWindowFacts.fst.checked: LentWindowFacts.fst
 	@mkdir -p $(CACHE_DIR)
 	$(FSTAR_EXE) $(FSTAR_OPTIONS) LentWindowFacts.fst
+
+$(CACHE_DIR)/LentReturnFacts.fst.checked: LentReturnFacts.fst $(CACHE_DIR)/GenericBorrowedDispatchFacts.fst.checked
+	@mkdir -p $(CACHE_DIR)
+	$(FSTAR_EXE) $(FSTAR_OPTIONS) $(LIB_OPTIONS) LentReturnFacts.fst
 
 $(CACHE_DIR)/ComparerFacts.fst.checked: ComparerFacts.fst ../../pulse/_cache/Pulse.Lib.CSharp.Order.fsti.checked
 	@mkdir -p $(CACHE_DIR)

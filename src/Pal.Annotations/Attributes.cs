@@ -239,6 +239,29 @@ public sealed class BackwardAttribute : Attribute;
 [AttributeUsage(AttributeTargets.Field)]
 public sealed class LentAttribute : Attribute;
 
+/// <summary>
+/// R9.25. On a method's return value: the result is a window built over <c>this</c>,
+/// which the method lends it. The caller cannot use the receiver until it gives it back
+/// with <see cref="Pal.Restore{W, O}(W, O)"/>; the result may be returned at an abstract
+/// base type, and calls on it dispatch. The only owner that can be named is <c>"this"</c>.
+/// </summary>
+[AttributeUsage(AttributeTargets.ReturnValue)]
+public sealed class LendsAttribute(string owner) : Attribute
+{
+    public string Owner { get; } = owner;
+}
+
+/// <summary>
+/// R9.25. What the owner a <see cref="LendsAttribute"/> method lent is known to satisfy
+/// when it is given back: <c>@this</c> is the owner as restored, <c>Result</c> the window
+/// as it is when restored, and <c>Old(e)</c> the state when the method was called.
+/// </summary>
+[AttributeUsage(AttributeTargets.Method, AllowMultiple = true)]
+public sealed class RestoresAttribute(string predicate) : Attribute
+{
+    public string Predicate { get; } = predicate;
+}
+
 /// <summary>This reference is known non-null; no null obligation is generated.</summary>
 [AttributeUsage(AttributeTargets.Parameter | AttributeTargets.Field)]
 public sealed class NonNullAttribute : Attribute;

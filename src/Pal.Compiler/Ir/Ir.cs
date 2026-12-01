@@ -1057,6 +1057,15 @@ public sealed record IrMethod(
     public ImmutableArray<(string At, IrThrows Throws)> AtThrows { get; init; } = [];
 
     /// <summary>
+    /// R9.25. <c>[return: Lends("this")]</c>: the result is a window over the receiver,
+    /// which the caller gets back through <c>Pal.Restore</c> satisfying <see cref="Restores"/>.
+    /// </summary>
+    public bool LendsThis { get; init; }
+
+    /// <summary>R9.25. The <c>[Restores]</c> clauses, over the restored owner and window.</summary>
+    public ImmutableArray<IrExpr> Restores { get; init; } = [];
+
+    /// <summary>
     /// R14.2. The method's type parameters, in declaration order. They become explicit
     /// <c>Type0</c> binders ahead of every value parameter.
     /// </summary>

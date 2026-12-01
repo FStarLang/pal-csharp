@@ -33,6 +33,13 @@ public sealed class Plain<T> : Store<T>
     public override T Get() => stored;
 
     public override void Set(T value) { stored = value; }
+
+    // R9.25. A window over this store, returned at the base type: the store is lent to it,
+    // and given back at the value the window last held.
+    [return: Lends("this")]
+    [Restores("Pal.Same(@this.Item, Result.Item)")]
+    [Ensures("Pal.Same(Result.Item, Old(@this.Item))")]
+    public Store<T> Window(T seed) => new Cached<T>(this, seed);
 }
 
 [Invariant("Pal.Implies(fresh, Pal.Same(cache, source.Item))")]
@@ -131,6 +138,38 @@ public static class StoreClients
         int got = v.Get();
         Pal.Restore(v, s);
         return got;
+    }
+
+    // R9.25. A window returned at the base type: calls on it dispatch, and the owner
+    // comes back at the value the window was left at.
+    [Ensures("Result == newValue")]
+    public static int LendView(int oldValue, int newValue)
+    {
+        var s = new Plain<int>(oldValue);
+        var w = s.Window(0);
+        Update(w, newValue);
+        Pal.Restore(w, s);
+        return s.Get();
+    }
+
+    // R9.25. Dispatched calls on the window keep it restorable.
+    [Ensures("Result == newValue")]
+    public static int LendViewDispatch(int oldValue, int newValue)
+    {
+        var s = new Plain<int>(oldValue);
+        var w = s.Window(0);
+        w.Set(newValue);
+        Pal.Restore(w, s);
+        return s.Get();
+    }
+
+    // R9.25. A window never given back is discarded with what it was lent.
+    [Ensures("Result == value")]
+    public static int LendViewDropped(int value)
+    {
+        var s = new Plain<int>(value);
+        var w = s.Window(0);
+        return w.Get();
     }
 
     [Ensures("Result != null")]

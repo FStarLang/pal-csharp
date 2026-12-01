@@ -497,6 +497,11 @@ public sealed class CodeEmitter(
 
             case IrReturn ret:
             {
+                if (method.LendsThis && plan.LentTrade is { } trade)
+                {
+                    LendReturn(ret, method, plan, trade);
+                    return;
+                }
                 if (method.IsConstructor && method.ConstructsLeaf is not null &&
                     ret.Value is IrVar { Name: Names.This } &&
                     _slots.TryGetValue(Names.This, out var constructed) &&
@@ -1566,6 +1571,9 @@ public sealed class CodeEmitter(
         _slots.Values.Any(s => s.Kind is SlotKind.Object && s.Binder == text) ||
         // R10.6c. A call's result is held under the binder the call bound it to.
         _objectResults.Contains(text);
+
+    /// <summary>R9.25. Windows lent their lender's invariant: the lender's binder, and the window's record.</summary>
+    private readonly Dictionary<string, (string Lender, string Index)> _lentWindows = new(StringComparer.Ordinal);
 
     /// <summary>R10.6c. Binders that a call produced an object under.</summary>
     private readonly HashSet<string> _objectResults = new(StringComparer.Ordinal);
@@ -2813,6 +2821,11 @@ public sealed class CodeEmitter(
     private void DropLocals(string? returned, int from = 0, string? ownedBy = null,
         ImmutableArray<(string Field, string Projection)> owned = default)
     {
+        // R9.25. A lent window never given back gives its lender back as it goes, so that
+        // what it was lent is dropped (or kept, if a parameter) as the lender's own.
+        foreach (var window in _objectLocals.Skip(from)
+                     .Where(l => l.Binder != returned && l.Index is not null && _lentWindows.ContainsKey(l.Binder)).ToList())
+            GiveBack(window);
         foreach (var local in _objectLocals.Skip(from))
         {
             if (local.Binder == returned) continue;
@@ -3551,7 +3564,8 @@ public sealed class CodeEmitter(
                 if (d.Init is IrCall { Kind: CalleeKind.Method } call) Call(call, binder);
                 else Line($"let {binder} = {Expr(d.Init)};");
 
-                var local = new Slot(d.Name, oc, SlotKind.Object, binder);
+                var local = new Slot(d.Name, oc, SlotKind.Object, binder)
+                    { Index = _lentWindows.TryGetValue(binder, out var lentAt) ? lentAt.Index : null };
                 _slots[d.Name] = local;
                 _objectLocals.Add(local);
                 return;
@@ -6194,6 +6208,93 @@ public sealed class CodeEmitter(
     }
 
     /// <summary>
+    /// R9.25. <c>Pal.Restore(w, s)</c> for a window a lending method returned: the trade it
+    /// came with is eliminated at the window's current model, and gives <c>s</c> back.
+    /// </summary>
+    private void RestoreTraded(IrGhostStmt g, IrVar wv, Slot window, IrExpr ownerExpr)
+    {
+        void Refuse(string why) => diagnostics.Error("PALCS0867", g.Loc,
+            $"`Pal.Restore` {why} (doc/translation.md R9.25).");
+        var lender = _lentWindows[window.Binder].Lender;
+        if (ownerExpr is not IrVar ov || Lookup(ov.Name) is not { Kind: SlotKind.Value, Given: not null } owner ||
+            owner.Binder != lender)
+        {
+            Refuse($"needs as its second argument the object `{wv.Name}` was lent");
+            return;
+        }
+        if (window.Index is null || window.Fraction is not null)
+        {
+            Refuse($"of `{wv.Name}` needs it whole and at the object record it was returned at");
+            return;
+        }
+        GiveBack(window);
+    }
+
+    /// <summary>R9.25. Eliminates a lent window's trade, ending the window and returning its lender.</summary>
+    private void GiveBack(Slot window)
+    {
+        var k = (IrClassType)window.Type;
+        var at = FreshValue(window.Name);
+        Line($"with {at}. assert ({window.Resource(at)});");
+        Line($"Pulse.Lib.Forall.elim_forall ({at} <: {Types.Applied($"{Names.ClassModule(k.Name)}.{Names.ClassModel(k.Name)}", k.TypeArguments)});");
+        Line("Pulse.Lib.Trade.elim_trade _ _;");
+        var lender = _lentWindows[window.Binder].Lender;
+        _lentWindows.Remove(window.Binder);
+        foreach (var alias in _slots.Values.Where(sl => sl.Binder == window.Binder).ToArray())
+            _slots[alias.Name] = alias with { Kind = SlotKind.Value, Index = null, Given = "Pal.Restore" };
+        _objectLocals.RemoveAll(l => l.Binder == window.Binder);
+        foreach (var alias in _slots.Values.Where(sl => sl.Binder == lender).ToArray())
+        {
+            var back = alias with { Kind = SlotKind.Object, Given = null, Index = null };
+            _slots[alias.Name] = back;
+            if (!_params.ContainsKey(alias.Name) && !_objectLocals.Any(l => l.Binder == lender)) _objectLocals.Add(back);
+        }
+    }
+
+    /// <summary>
+    /// R9.25. <c>return new W(this, …);</c> from a lending method, at W's immediate base.
+    /// The window is built by R9.24's lending constructor and converted to the base keeping
+    /// its object record; the trade that gives the receiver back is then proved here, where
+    /// W is known: whatever model the base-typed window is given up at, the record recovers
+    /// W's own invariant at it (a ghost downcast), and W's restore returns the receiver.
+    /// </summary>
+    private void LendReturn(IrReturn ret, IrMethod method, MethodPlan plan, Func<string, string, string> trade)
+    {
+        void Refuse(string why) => diagnostics.Error("PALCS0867", ret.Loc,
+            $"`{method.Name}` lends `this`, so {why} (doc/translation.md R9.25).");
+        var hierarchy = new IrHierarchy(classes?.Values ?? []);
+        if (ret.Value is not IrConvert { Target: IrClassType declared, Operand: IrCall { Kind: CalleeKind.Method } made } ||
+            made.ResultType is not IrClassType leaf || classes is null ||
+            !classes.TryGetValue(leaf.Name, out var decl) || decl.Lent is not { } lent ||
+            hierarchy.Parent(leaf)?.Name != declared.Name || classes[declared.Name] is not { IsAbstract: true } ||
+            made.Args.Count(a => a is IrVar { Name: Names.This }) != 1)
+        {
+            Refuse("it returns `new W(…)`, given `this` once, of a class W with a `[Lent]` field, " +
+                   "converted to W's abstract immediate base");
+            return;
+        }
+        var impl = Fresh();
+        Call(made, impl);
+        var result = Fresh();
+        if (UpcastChain(leaf, impl, null, null, declared, Names.Result, result) is not { Index: { } index })
+        {
+            Refuse($"its `{leaf.Name}` must be converted keeping its object record");
+            return;
+        }
+        CloseObjects(method, plan, result);
+        var cm = Names.ClassModule(leaf.Name);
+        var self = Names.Local(Names.This);
+        Line($"intro {trade(result, index)}");
+        Line($"  #(pure ({impl}.{cm}.{Names.LentOwner(lent.Name)} == {self}))");
+        Line($"  fn _ {MethodPlan.LentWindow} {{");
+        Line($"    {Names.VtblModule(leaf.Name)}.{Names.DowncastFromGhost(leaf.Name, declared.Name)} {result} {impl};");
+        Line($"    unfold ({cm}.{Names.ClassAsBase(leaf.Name, declared.Name)} {impl} {MethodPlan.LentWindow});");
+        Line($"    {cm}.{Names.ClassRestore(leaf.Name)} {impl} {self};");
+        Line("  };");
+        Line(result);
+    }
+
+    /// <summary>
     /// R9.24. <c>Pal.Restore(w, s)</c>: ends the lend, giving <c>s</c> back at the model
     /// the window last had of it. The window's reference names its owner, so that it is
     /// <c>s</c> is a fact about two values, and no call made on the window can disturb it.
@@ -6203,6 +6304,12 @@ public sealed class CodeEmitter(
     {
         void Refuse(string why) => diagnostics.Error("PALCS0867", g.Loc,
             $"`Pal.Restore` {why} (doc/translation.md R9.24).");
+        if (g.Prop is IrVar lv && Lookup(lv.Name) is { Kind: SlotKind.Object } lentWindow &&
+            _lentWindows.ContainsKey(lentWindow.Binder))
+        {
+            RestoreTraded(g, lv, lentWindow, ownerExpr);
+            return;
+        }
         if (g.Prop is not IrVar wv || Lookup(wv.Name) is not { Kind: SlotKind.Object, Type: IrClassType wt } window ||
             classes is null || !classes.TryGetValue(wt.Name, out var decl) || decl.Lent is not { } lent)
         {
@@ -7467,6 +7574,15 @@ public sealed class CodeEmitter(
         // the translation, and the frame rule cannot see through it.
         if (call.ResultType is IrClassType rk && !(classes?.TryGetValue(rk.Name, out var rc) == true && rc.IsPlain))
             _objectResults.Add(binder);
+        // R9.25. A window lent the receiver is held at its object record, which its trade
+        // names, and the receiver is the window's to give back.
+        if (calleeMethod is { LendsThis: true } && call.ResultType is IrClassType { Nullable: false } lk && raw.Length > 0)
+        {
+            var o = Fresh();
+            var m = FreshValue(lk.Name);
+            Line($"with {o} {m}. assert ({Names.ClassModule(lk.Name)}.{Names.ClassInvAt(lk.Name)} {binder} (hide {o}) 1.0R {m});");
+            _lentWindows[binder] = (raw[0], $"(hide {o})");
+        }
         return binder;
     }
 

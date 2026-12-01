@@ -2340,6 +2340,36 @@ public static partial class FrontendPass
     }
 
     /// <summary>
+    /// R9.25. Whether a method's result is a window lent its receiver. Only <c>"this"</c>
+    /// can be lent, by an instance method that no vtable slot dispatches to, returning a
+    /// non-null object; <c>[Restores]</c> is only meaningful on such a method.
+    /// </summary>
+    private static bool LendsThis(IMethodSymbol symbol, WellKnown known, DiagnosticBag diagnostics)
+    {
+        var lends = symbol.GetReturnTypeAttributes().FirstOrDefault(a => Same(a.AttributeClass, known.LendsAttribute));
+        var restores = symbol.GetAttributes().FirstOrDefault(a => Same(a.AttributeClass, known.RestoresAttribute));
+        if (lends is null)
+        {
+            if (restores is not null)
+                diagnostics.Error("PALCS0867", Locations.From(Declarations.ArgumentLocation(restores)),
+                    "`[Restores]` describes the owner a `[return: Lends(\"this\")]` method lends, " +
+                    "and this method lends none (doc/translation.md R9.25).");
+            return false;
+        }
+        var loc = Locations.From(lends.ApplicationSyntaxReference?.GetSyntax().GetLocation()
+                                 ?? symbol.Locations.FirstOrDefault() ?? Location.None);
+        string? why =
+            Declarations.StringArgument(lends) != "this" ? "the only owner a method can lend is `\"this\"`" :
+            symbol.IsStatic || symbol.MethodKind != MethodKind.Ordinary ? "only an ordinary instance method lends its receiver" :
+            symbol.IsAbstract || symbol.IsVirtual || symbol.IsOverride ? "a method that is dispatched to does not lend its receiver yet" :
+            symbol.ReturnType is not INamedTypeSymbol { TypeKind: TypeKind.Class } || known.MapType(symbol.ReturnType) is not IrClassType { Plain: false }
+                ? "the result must be an object the caller owns" : null;
+        if (why is null) return true;
+        diagnostics.Error("PALCS0867", loc, $"`[return: Lends]` on `{symbol.Name}` is not translated here: {why} (doc/translation.md R9.25).");
+        return false;
+    }
+
+    /// <summary>
     /// R9.24. The shapes a lent window may take. Its reference is a record of the lent owner
     /// and a cell, so the class must be one whose every reference is built by its own
     /// constructor and read through that cell: sealed, owned, not recursive, and owning
@@ -2763,6 +2793,7 @@ public static partial class FrontendPass
             else if (Same(cls, known.PreservesAttribute)) yield return (a, index++, false);
             else if (Same(cls, known.PreservesValueAttribute)) yield return (a, index++, false);
             else if (Same(cls, known.DecreasesAttribute)) yield return (a, index++, false);
+            else if (Same(cls, known.RestoresAttribute)) yield return (a, index++, true);
         }
     }
 
@@ -3180,6 +3211,8 @@ public static partial class FrontendPass
             Preserves = specs.Preserves,
             Throws = specs.Throws,
             AtThrows = specs.AtThrows,
+            LendsThis = LendsThis(symbol, known, diagnostics),
+            Restores = specs.Restores,
             DeclaringClass = declaringClass,
             IsConstructor = symbol.MethodKind == MethodKind.Constructor && !wrapperCtor,
             // R4.11b derives this from the write set. R9.7: an abstract method has no
@@ -3424,6 +3457,7 @@ public static partial class FrontendPass
         public ImmutableArray<(string At, IrThrows Throws)> AtThrows { get; init; } = [];
         public ImmutableArray<IrExpr> ProtocolRequires { get; init; } = [];
         public ImmutableArray<IrExpr> ProtocolEnsures { get; init; } = [];
+        public ImmutableArray<IrExpr> Restores { get; init; } = [];
     }
 
     // R32.13. The view a clause is `At`, and the one a replica is lowered at, may be symbols
@@ -3442,6 +3476,7 @@ public static partial class FrontendPass
         var requires = ImmutableArray.CreateBuilder<IrExpr>();
         var ensures = ImmutableArray.CreateBuilder<IrExpr>();
         var preserves = ImmutableArray.CreateBuilder<IrExpr>();
+        var restores = ImmutableArray.CreateBuilder<IrExpr>();
         IrExpr? decreases = null;
 
         foreach (var (attribute, index, _) in SpecAttributes(declaration, known))
@@ -3470,6 +3505,7 @@ public static partial class FrontendPass
             else if (Same(cls, known.PreservesAttribute) || Same(cls, known.PreservesValueAttribute))
                 preserves.Add(expr);
             else if (Same(cls, known.DecreasesAttribute)) decreases = expr;
+            else if (Same(cls, known.RestoresAttribute)) restores.Add(expr);
         }
 
         var observationLaws = EnumerationObservations.Laws(symbol, known);
@@ -3551,6 +3587,7 @@ public static partial class FrontendPass
             AtThrows = atThrows.ToImmutable(),
             ProtocolRequires = protocolRequires.ToImmutable(),
             ProtocolEnsures = protocolEnsures.ToImmutable(),
+            Restores = restores.ToImmutable(),
         };
     }
 

@@ -315,6 +315,10 @@ public static class Names
     public static string DowncastFrom(string name, string baseName) =>
         "class_" + name + "__from_" + baseName;
 
+    /// <summary>R9.25. <see cref="DowncastFrom"/> as a ghost step on a reference already known.</summary>
+    public static string DowncastFromGhost(string name, string baseName) =>
+        DowncastFrom(name, baseName) + "_ghost";
+
     /// <summary>R9.22. Opening the plain invariant at *some* object record, unnamed.</summary>
     public static string ClassIndex(string name) => "class_" + name + "__index";
 

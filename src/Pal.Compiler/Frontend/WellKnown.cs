@@ -74,6 +74,8 @@ public sealed class WellKnown
         IncludePulseFileAttribute = Type("IncludePulseFileAttribute");
         BackwardAttribute = Type("BackwardAttribute");
         LentAttribute = Type("LentAttribute");
+        LendsAttribute = Type("LendsAttribute");
+        RestoresAttribute = Type("RestoresAttribute");
         SpecTypeAttribute = Type("SpecTypeAttribute");
         SpecOpAttribute = Type("SpecOpAttribute");
         RegionOpAttribute = Type("RegionOpAttribute");
@@ -274,6 +276,8 @@ public sealed class WellKnown
     public INamedTypeSymbol IncludePulseFileAttribute { get; }
     public INamedTypeSymbol BackwardAttribute { get; }
     public INamedTypeSymbol LentAttribute { get; }
+    public INamedTypeSymbol LendsAttribute { get; }
+    public INamedTypeSymbol RestoresAttribute { get; }
     public INamedTypeSymbol SpecTypeAttribute { get; }
     public INamedTypeSymbol SpecCaseAttribute { get; }
     public INamedTypeSymbol SpecBindingAttribute { get; }

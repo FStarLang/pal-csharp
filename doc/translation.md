@@ -4001,6 +4001,50 @@ Lending again with the same window is not provided. Make a new one. The Pulse st
 `test/pulse_facts/LentWindowFacts.fst`. The tests are `Lend` and `LendTwice` in
 `test/borrowed_dispatch/Window.cs`, and the `Lent*` cases in `test/diagnostics`.
 
+**R9.25 — A method may lend its receiver to the window it returns, at the window's base type.**
+`[return: Lends("this")]` on an ordinary instance method says that the result is a window onto
+`this` (R9.24). The caller sees the window only at the declared result type, an `abstract`
+class, and gets `this` back with `Pal.Restore(w, s)` as before. Each `[Restores("P")]` is a
+predicate over `@this`, the owner given back, and `Result`, the window as it was last
+seen. It says what the restore tells the caller about the owner.
+
+The method takes `this` whole, not a fraction of it. Its postcondition holds the window at its
+object record, so that the caller keeps its index (R9.23), and a trade that gives the owner back:
+
+```fstar
+ensures exists* (obj: B__obj) m.
+  B__inv_at var_result (hide obj) 1.0R m **
+  (forall* (lent_window: B__model).
+     trade (B__inv_at var_result (hide obj) 1.0R lent_window)
+           (exists* (lent_owner: C__model). C__inv var_this lent_owner ** pure (P)))
+```
+
+The trade is quantified over the window's model, so it holds after any calls on the window:
+dispatched calls keep its index. The callee must return `new W(…)` converted to its declared
+base `B`. `W` is a `[Lent]` window class whose immediate base is `B`, and `this` is passed
+to it once. The callee proves the trade with `intro`. It unpacks the window with
+`class_W__from_B_ghost` (a ghost form of R9.16's cast back), restores `W`, and proves `P`
+from `W`'s model. A `[Restores]` clause that `W` does not establish fails there and not in
+any caller.
+
+In the caller, `Pal.Restore(w, s)` eliminates the trade at the window's current model. A
+window that is dropped without a restore is given back when it goes out of scope, so the
+owner is never lost. Until then, using `s` is refused (PALCS0550), as it is for R9.24.
+
+PALCS0867 refuses:
+- `[Restores]` without `[return: Lends("this")]`;
+- an owner other than `this`;
+- a static, `abstract`, `virtual` or `override` lending method: a slot cannot prove a trade
+  for a class it does not know;
+- a result that is not an object;
+- a body that does not return a window as described above;
+- a `Pal.Restore` whose owner is not the object the window was lent.
+
+The Pulse study is `test/pulse_facts/LentReturnFacts.fst`. The tests are `Plain<T>.Window`
+with the clients `LendView`, `LendViewDispatch` and `LendViewDropped` in
+`test/borrowed_dispatch/Window.cs`, and the `Lends*` and `RestoresWithoutLends` cases in
+`test/diagnostics`.
+
 ### 9.12 Status
 
 
