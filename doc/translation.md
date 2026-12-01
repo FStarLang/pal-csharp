@@ -3660,6 +3660,12 @@ view at `class_L__forget own` before the call, `unfold` it after. It is the same
 steps R9.15 emits, for the same reason, and it is the rendering of "this reference is being
 used as a `B`", not a proof step.
 
+The same holds when the receiver is an owned field, `source.Get()` with `source` a
+non-nullable field of a class type. That field's invariant is held as part of the holder's
+`class_X__inv`, not as a slot of its own, so the bracket is opened on a slot synthesised
+for the call: its binder is the field projection and its fraction is the holder's.
+`Cached<T>.Get` in `test/borrowed_dispatch` is that call.
+
 **R9.18f — Which forwarder a call goes to is read off the receiver's static type, not off
 the class that declared the member.** R9.18 gives every class a wrapper for every method it
 inherits, so a `Quadrilateral` has a `class_Quadrilateral_GetArea` even though `GetArea`

@@ -348,6 +348,25 @@ Exit gate: the same separately verified base client accepts an ordinary
 implementation and a cache-writing borrowed window; no caller-side exact/view
 annotation or knowledge of the window's concrete type is required.
 
+Progress: the first slice is implemented. In `test/borrowed_dispatch`, one
+`StoreClients.Update` verifies against both `Plain<T>` and a cache-writing
+`Cached<T>` that owns its source, with no exact or view annotation. A call on
+an owned field now opens R9.18e's view (`translation.md`, R9.18e).
+
+Still open: giving the source back to its lender. Today, `new Cached<int>(s, 0)`
+moves `s` (PALCS0550). `test/pulse_facts/LentWindowFacts.fst` studies the
+chosen design:
+- the window's reference is an immutable record holding the lent owner, so
+  `w.source == s` is a pure fact that survives opaque calls;
+- its mutable state lives in a cell of its own;
+- the ghost `restore` returns the owner at the window's model and parks the
+  cell;
+- lending again re-establishes the invariant by a checked step, such as
+  clearing a cache that may be stale, never by assumption.
+
+Negative cases: re-lending a stale cache, and using the owner while it is lent.
+The emitter has not yet been changed to follow this design.
+
 ### M5. Migrate SortedSet's receiver hierarchy and contracts
 
 Depends on M1-M4 passing independently of the runtime sample.

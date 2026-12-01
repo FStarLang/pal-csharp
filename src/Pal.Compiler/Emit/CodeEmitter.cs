@@ -7356,7 +7356,14 @@ public sealed class CodeEmitter(
     {
         if (call is null || !call.HasReceiver || args.Length == 0) return null;
         if (overrides is null || !overrides.TryGetValue(call.Callee, out var b)) return null;
-        if (SlotByBinder(args[0]) is not { } recv) return null;
+        var recv = SlotByBinder(args[0]);
+        // An object the receiver owns, read off a field (R27.58): its invariant is the
+        // holder's to lend, at the holder's permission, so the view opens on the field.
+        if (recv is null && call.Args is [IrField { Receiver: IrVar holder, Type: IrClassType { Nullable: false, Plain: false } fieldType }, ..] &&
+            _slots.TryGetValue(holder.Name, out var holderSlot))
+            recv = new Slot(holder.Name + "." + fieldType.Name, fieldType, SlotKind.Object, args[0])
+                { Fraction = holderSlot.Fraction };
+        if (recv is null) return null;
         // The method's own receiver is already open (R4.10) and already viewed at its base
         // by the signature, so a call on `this` needs neither half of the bracket.
         if (recv.ViewBase == b || !closedSelf && _objects.Any(o => o.Binder == recv.Binder)) return null;
