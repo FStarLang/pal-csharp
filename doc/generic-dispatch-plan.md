@@ -275,6 +275,25 @@ value. A checked nominal cast-evidence package is needed before implementing
 general tests/downcasts. Adding an identity/injectivity axiom or assuming the
 test outcome would violate this plan's trust boundary; neither is done here.
 
+Resolution (approved design). A runtime type test is undecidable in F* for an
+open hierarchy, so one trusted `stt` operation models it:
+`try_recover #a #b #x (d: dyn{d == mkdyn x}) : stt (option a) emp (fun r ->
+pure (match r with Some y -> a == b /\ y === x | None -> True))`. A failed test
+is uninformative, so an unknown type is never treated as cast failure; an
+always-`None` implementation of the signature shows consistency. It breaks
+parametricity only for code that performs type tests, as C#'s `is` does, and
+relies on the CLR keeping generic type arguments at runtime. The emitter must
+call it only on a singleton type over the dispatch package, one fixed value per
+class instantiation, so the CLR test succeeds exactly when the packages agree.
+Each intermediate class presents one fixed parent-level package whose
+representation is the intermediate reference and whose invariant is the
+intermediate's open invariant, so "is a `Mid<T>`" is one package test for every
+descendant, including later units. `test/pulse_facts/OpenWorldCastFacts.fst`
+checks exact, intermediate, two-step and late-descendant casts, ownership
+transfer, identity, failure-preserves-ownership, and pins that `None` refutes
+nothing, ownership is not available without a successful test, and static
+disjointness is not provable.
+
 - Cover inherited nonvirtual methods that call virtual methods on `this`.
   Their calls must dispatch to the actual receiver's override.
 - Implement/check `base.M()` as the selected base body on the same receiver,
