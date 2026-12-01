@@ -43,6 +43,52 @@ public abstract class ArraySlot<T>
     [Throws(typeof(InvalidOperationException), "fail")]
     [Ensures("!fail && Result.Length == 1 && Pal.Contents(Result)[0] == 8")]
     public abstract int[] MarkerOrThrow(bool fail);
+
+    [Ensures("Pal.Same(@this.Item, Old(value))")]
+    [Ensures("Pal.Same(value, Old(@this.Item))")]
+    public abstract void SwapRef(ref T value);
+
+    [Frac("p")]
+    [Ensures("Pal.Same(value, @this.Item)")]
+    public abstract void ReadOut(out T value);
+
+    [Frac("p")]
+    [Ensures("Pal.Same(Result.Item, value)")]
+    public abstract SlotToken<T> MakeToken(T value);
+
+    [Frac("p")]
+    [Ensures("Pal.Same(Result, token.Item)")]
+    public abstract T ReadToken([Frac("q")] SlotToken<T> token);
+
+    [Frac("p")]
+    [Ensures("Pal.Same(token.Item, value)")]
+    public abstract void ReplaceToken(SlotToken<T> token, T value);
+
+    [Frac("p")]
+    [Throws(typeof(InvalidOperationException), "fail")]
+    [Ensures("!fail && Pal.Same(token.Item, value)")]
+    public abstract void ReplaceTokenOrThrow(SlotToken<T> token, T value, bool fail);
+}
+
+public sealed class SlotToken<T>
+{
+    private T stored;
+
+    [Model]
+    private T Value => stored;
+
+    [Spec]
+    public T Item => Value;
+
+    [Ensures("Pal.Same(@this.Item, value)")]
+    public SlotToken(T value) { stored = value; }
+
+    [Frac("p")]
+    [Ensures("Pal.Same(Result, @this.Item)")]
+    public T Read() => stored;
+
+    [Ensures("Pal.Same(@this.Item, value)")]
+    public void Replace(T value) { stored = value; }
 }
 
 public abstract class ArrayMiddle<U> : ArraySlot<U>
@@ -102,10 +148,61 @@ public sealed class ArrayLeaf<V> : ArrayMiddle<V>
         result[0] = 8;
         return result;
     }
+
+    public override void SwapRef(ref V value)
+    {
+        V old = stored;
+        stored = value;
+        value = old;
+    }
+
+    public override void ReadOut(out V value) { value = stored; }
+
+    public override SlotToken<V> MakeToken(V value) => new SlotToken<V>(value);
+
+    public override V ReadToken(SlotToken<V> token) => token.Read();
+
+    public override void ReplaceToken(SlotToken<V> token, V value) { token.Replace(value); }
+
+    public override void ReplaceTokenOrThrow(SlotToken<V> token, V value, bool fail)
+    {
+        token.Replace(value);
+        if (fail) throw new InvalidOperationException();
+    }
 }
 
 public static class ArraySlotClients
 {
+    [Ensures("Pal.Same(token.Item, value)")]
+    public static void RecoverToken<T>(
+        [Frac("p")] ArraySlot<T> cell, SlotToken<T> token, T value, bool fail)
+    {
+        try { cell.ReplaceTokenOrThrow(token, value, fail); }
+        catch (InvalidOperationException) { }
+        token.Replace(value);
+    }
+
+    [Ensures("Pal.Same(Result.Item, value)")]
+    public static SlotToken<T> OwnedResult<T>([Frac("p")] ArraySlot<T> cell, T value)
+    {
+        SlotToken<T> token = cell.MakeToken(value);
+        T read = cell.ReadToken(token);
+        Pal.Assert(Pal.Same(read, value));
+        cell.ReplaceToken(token, value);
+        return token;
+    }
+
+    [Ensures("cell.Item == value && Result == Old(cell.Item)")]
+    public static int RefAndOut(ArraySlot<int> cell, int value)
+    {
+        int next = value;
+        int read = 0;
+        cell.SwapRef(ref next);
+        cell.ReadOut(out read);
+        Pal.Assert(read == value);
+        return next;
+    }
+
     [Throws(typeof(InvalidOperationException), "fail")]
     [Ensures("!fail")]
     [Ensures("Pal.Same(cell.Item, value)")]

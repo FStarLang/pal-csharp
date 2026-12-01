@@ -140,6 +140,10 @@ public sealed class MethodPlan
         // `Result == a.TheArea` becomes a statement about a model no one can name.
         var mutatedObjects = new HashSet<string>();
         if (method.DeclaringClass is not null && !method.IsReadOnly) mutatedObjects.Add(Names.This);
+        if (receiverContract is not null || method.IsAbstract || method.Overrides is not null)
+            foreach (var p in method.Parameters.Where(p => p.Name != Names.This &&
+                         p.Type is IrClassType && !p.Plain && p.Fraction is null))
+                mutatedObjects.Add(p.Name);
         Normalize.Mutated(method.Body, mutatedObjects);
         // R4.11c. `IsReadOnly` is the *only* answer about the receiver. `Normalize.Mutated`
         // re-derives one from the body, and where the two disagreed the body's silently

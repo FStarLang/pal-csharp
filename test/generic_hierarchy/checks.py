@@ -40,6 +40,12 @@ cases = [
         "if (fail) throw new InvalidOperationException();",
         "if (!fail) throw new InvalidOperationException();", RESOURCES),
      "Func_ArrayLeaf_ReplaceOrThrow", False, None),
+    ("WrongOwnedResult", replace_once(
+        "MakeToken(V value) => new SlotToken<V>(value);",
+        "MakeToken(V value) => new SlotToken<V>(stored);", RESOURCES),
+     "Func_ArrayLeaf_MakeToken", False, None),
+    ("WrongRefUpdate", replace_once("value = old;", "value = stored;", RESOURCES),
+     "Func_ArrayLeaf_SwapRef", False, None),
 ]
 for label, text, module, positive, diagnostic in cases:
     with tempfile.TemporaryDirectory(prefix="dispatch-", dir=HERE / "obj") as work:

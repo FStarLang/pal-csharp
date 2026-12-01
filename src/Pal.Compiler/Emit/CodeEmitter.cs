@@ -2633,7 +2633,13 @@ public sealed class CodeEmitter(
     private void OpenReceiver(Slot obj)
     {
         var klass = (IrClassType)obj.Type;
-        if (obj.ViewBase is not { } b) { Line(Unfold(obj) + ";"); return; }
+        if (obj.ViewBase is not { } b)
+        {
+            Line(Unfold(obj) + ";");
+            if (classes?.TryGetValue(klass.Name, out var recursive) == true && recursive.Recursion is not null)
+                Line($"{Names.ClassModule(klass.Name)}.{Names.ClassElimCons(klass.Name)} {obj.Binder} #{obj.Fraction ?? "1.0R"};");
+            return;
+        }
 
         Line($"unfold {Names.ClassModule(klass.Name)}." +
              $"{Names.ClassAsBase(klass.Name, b)} {obj.Binder} {obj.PermArg}{obj.PreModel};");
@@ -2866,6 +2872,18 @@ public sealed class CodeEmitter(
             foreach (var field in _fieldOpen.Keys.ToList()) CloseFieldRegion(field, forget: false);
         {
             var klass = (IrClassType)obj.Type;
+            if (obj.ViewBase is null &&
+                classes?.TryGetValue(klass.Name, out var recursive) == true && recursive.Recursion is not null)
+            {
+                Line($"{Names.ClassModule(klass.Name)}.{Names.ClassIntro(klass.Name)} {obj.Binder} #{obj.Fraction ?? "1.0R"};");
+                if (obj.PostModel == obj.PreModel)
+                {
+                    var model = FreshValue("model");
+                    Line($"with {model}. assert ({Inv(klass)} {obj.Binder} {obj.PermArg}{model});");
+                    Line($"rewrite each {model} as (reveal {obj.PreModel});");
+                }
+                return;
+            }
             // R4.11a. A read-only method re-folds at the binder it was handed; under a
             // view (R9.14) that binder names the class's *own* model, which the opening
             // `with` introduced, and the view closes at the base model it was given.

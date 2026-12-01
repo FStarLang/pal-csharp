@@ -1018,15 +1018,19 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
     /// reported on where they were declared.
     /// </summary>
     public static bool Admissible(IrMethod v) =>
-        Value(v).All(p => p.Mode == ParamMode.Value &&
-                          (ValueType(p.Type) || p.Type is IrArrayType a && ValueType(a.Element)))
-        && (v.ReturnType is IrPrim or IrTypeParamType ||
+        Value(v).All(ParameterSupported)
+        && (v.ReturnType is IrPrim or IrTypeParamType or IrClassType { Plain: false } ||
             v.ReturnType is IrArrayType a && ValueType(a.Element));
 
     private static bool ValueType(IrType type) =>
         type is IrPrim { IsMachineInt: true } or IrPrim { Kind: PrimKind.Bool } or IrTypeParamType;
 
-    /// <summary>R9.3-adjacent: a virtual method takes and returns values only.</summary>
+    private static bool ParameterSupported(IrParam p) =>
+        ValueType(p.Type) && p.Mode is ParamMode.Value or ParamMode.Ref or ParamMode.Out ||
+        p.Mode == ParamMode.Value &&
+        (p.Type is IrArrayType a && ValueType(a.Element) || p.Type is IrClassType { Plain: false });
+
+    /// <summary>Refuse shapes not represented by the checked shared slot plan.</summary>
     public bool CheckVirtual(IrClass c, IrMethod v)
     {
         if (v.TypeParameters.Except(c.TypeParameters).Any())
@@ -1038,20 +1042,18 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
         }
         foreach (var p in Value(v))
         {
-            if ((ValueType(p.Type) || p.Type is IrArrayType a && ValueType(a.Element))
-                && p.Mode == ParamMode.Value) continue;
+            if (ParameterSupported(p)) continue;
             diagnostics.Error("PALCS0545", p.Loc,
-                $"`{c.Name}.{Member(v)}` is `abstract` and takes `{p.Name}`, which is not a plain value. " +
-                "A vtable slot's type is fixed by the base class, so every subclass would have to own " +
-                "the same resource in the same way (doc/translation.md R9.9); only value parameters " +
-                "have a reading that does not depend on the implementation.");
+                $"`{c.Name}.{Member(v)}` takes `{p.Name}` with a shape not supported by the slot ABI. " +
+                "Supported shapes are values, value-typed ref/out parameters, arrays of values, " +
+                "and owned object references (doc/translation.md R40.9-R40.11).");
             return false;
         }
-        if (v.ReturnType is IrPrim or IrTypeParamType ||
+        if (v.ReturnType is IrPrim or IrTypeParamType or IrClassType { Plain: false } ||
             v.ReturnType is IrArrayType array && ValueType(array.Element)) return true;
         diagnostics.Error("PALCS0545", v.Loc,
-            $"`{c.Name}.{Member(v)}` is `abstract` and returns `{v.ReturnType}`. A vtable slot returns a " +
-            "value; returning a resource would make the slot's type depend on the implementation.");
+            $"`{c.Name}.{Member(v)}` returns `{v.ReturnType}`, whose ownership shape is not supported " +
+            "by the slot ABI (doc/translation.md R40.9-R40.11).");
         return false;
     }
 

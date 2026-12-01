@@ -820,6 +820,7 @@ public sealed partial class ExprLowerer(SemanticModel model, WellKnown known, Di
         {
             Kind = CalleeKind.Method,
             ResultType = known.MapType(klass) ?? new IrClassType(klass.Name),
+            ParamTypes = [.. ctor.Parameters.Select(p => known.MapType(p.Type))],
             TypeArguments = known.TypeArguments(ctor),
         };
     }
@@ -1064,6 +1065,7 @@ public sealed partial class ExprLowerer(SemanticModel model, WellKnown known, Di
             {
                 Kind = CalleeKind.Method,
                 ResultType = known.MapType(klass) ?? new IrClassType(klass.Name),
+                ParamTypes = [.. ctor.Parameters.Select(p => known.MapType(p.Type))],
                 // R15.1. A constructor of a generic class is a function of the class's
                 // type arguments exactly as any other of its methods is.
                 TypeArguments = known.TypeArguments(ctor),

@@ -13604,9 +13604,9 @@ when an intermediate class forwards a slot through its derived vtable.
 `test/generic_hierarchy/Resources.cs` checks generic array borrowing and exchange,
 a concrete-element owned array result, inherited parameter permissions, and a
 base-typed client with precise contents assertions. Controls reject an incorrect
-exchange and writing through an inherited fractional parameter. Owned-object/ref/out signatures and default-value evidence for
-generic allocation in overrides remain unfinished; these results do not claim
-the whole resource-aware ABI.
+exchange and writing through an inherited fractional parameter. Default-value
+evidence for generic allocation in overrides remains unfinished; these results
+do not claim the whole resource-aware ABI.
 
 ### R40.10. Exception-aware slot cleanup
 
@@ -13624,3 +13624,25 @@ call in the pinned Pulse version. `Resources.cs` checks mutation-before-throw,
 resource restoration through intermediate/base dispatch, array length retained
 through a catch invariant, and an owned result on the normal exit of a throwing
 slot. These contracts do not assert rollback on exceptions.
+
+### R40.11. Owned objects, by-reference values, and recursive representations
+
+The shared slot plan also handles owned object parameters/results and
+value-typed `ref`/`out` parameters. A full non-consuming object argument may
+change its model regardless of the override's particular body; an existential
+post-state is part of the shared contract. A fractional argument retains its
+model. The override uses the same rule, and must prove the declared contents
+guarantees in addition to returning the resources.
+
+`Resources.cs` checks object creation, borrowing, mutation, exceptional
+restoration, and ref/out contents through an intermediate class. Its controls
+reject an incorrect owned-result value and a wrong ref update.
+
+`Recursive.cs` checks a leaf whose private representation owns a two-node
+generic inductive list. The recursive node does not participate in the public
+hierarchy. Its instance methods open and close ownership with the existing
+`elim_cons`/`intro` helpers; a read-only close rewrites the reconstructed model
+back to the original erased model and retains the original permission.
+Constructor calls and constructor initializers preserve their parameter types,
+so existing nullable ownership conversions are applied to constructor arguments
+as they are to ordinary calls. No recursive/hierarchy refusal is removed.

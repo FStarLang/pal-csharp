@@ -189,8 +189,16 @@ indexed/plain receiver on both exits. Checked clients forward exceptions, catch
 after mutation, retain array ownership/length, and receive owned results only on
 the normal exit. A false exception-domain control is rejected.
 
-Still pending: owned-object and ref/out slots and the remaining
-parameter/exception contract audit. A generic implementation that
+Owned object parameters/results and value-typed `ref`/`out` slots are now checked,
+including an object argument mutated before a throw. Full, non-consuming object
+arguments return an existential post-state; fractional arguments retain their
+model. `Recursive.cs` composes hierarchy ownership with a private two-node
+inductive representation and reuses the original generic client. Recursive
+instance methods use the existing checked elimination/introduction helpers;
+constructor calls retain parameter types for nullable ownership conversions.
+
+Still pending: default-value evidence and the remaining parameter/exception
+contract audit. A generic implementation that
 allocates `new T[n]` also exposed missing default-value evidence at vtable
 installation. Retain/carry that evidence without strengthening the public
 contract based on which implementation happens to be installed; generic array
