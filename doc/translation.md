@@ -13646,3 +13646,25 @@ back to the original erased model and retains the original permission.
 Constructor calls and constructor initializers preserve their parameter types,
 so existing nullable ownership conversions are applied to constructor arguments
 as they are to ordinary calls. No recursive/hierarchy refusal is removed.
+
+### R40.12. Capture implementation-specific default evidence
+
+A slot implementation allocating `new T[n]` needs `has_default T`; its abstract
+contract need not. Concrete vtable values bind the dictionaries required by
+their overrides and capture them in the installed closures. Object packaging
+and concrete cast helpers bind the same evidence. Neither the abstract slot ABI
+nor a base-typed client acquires a requirement from an implementation body.
+
+Default propagation reaches a fixed point across ordinary calls, concrete
+hierarchy conversions, and generated open-class constructor upcasts. It maps
+the concrete class's required parameters to the actual type arguments rather
+than assuming the base and leaf parameter lists agree. Open-class splitting
+retains body requirements only on the implementation half. Its moved contracts,
+including throws, are cleared before normal contract inheritance.
+
+`GenericDefaultDispatchFacts.fst` checks the closure encoding independently.
+`Defaults.cs`, `Resources.cs`, `OpenCell.cs`, and the later-unit client check
+generic allocation with precise contents, reordered/extra parameters, closed
+instantiations, intermediate forwarding, open constructors, and throwing slots.
+Negative controls reject a default-filled snapshot where the stored value is
+promised; interface checks prevent implementation evidence leaking to clients.

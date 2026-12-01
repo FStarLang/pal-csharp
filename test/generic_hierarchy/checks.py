@@ -10,6 +10,13 @@ ROOT = HERE.parents[1]
 SOURCE = (HERE / "Cells.cs").read_text()
 RESOURCES = (HERE / "Resources.cs").read_text()
 
+for module in ("Class_ArraySlot", "Func_ArraySlotClients_Snapshot",
+               "Class_DefaultSlot", "Func_DefaultClients_Snapshot",
+               "Class_OpenCell", "Func_OpenCellClients_Snapshot",
+               "Func_OpenCellClients_SnapshotOrThrow"):
+    if "has_default" in (HERE / "out" / f"{module}.fst").read_text():
+        raise SystemExit(f"implementation default evidence leaked into {module}")
+
 
 def run(command):
     return subprocess.run(command, text=True, stdout=subprocess.PIPE,
@@ -32,6 +39,10 @@ cases = [
      "Func_CellClients_Update", False, None),
     ("WrongArrayContents", replace_once("buffer[0] = old;", "buffer[0] = stored;", RESOURCES),
      "Func_ArrayLeaf_Exchange", False, None),
+    ("WrongSnapshot", replace_once(
+        "V[] result = new V[1];\n        result[0] = stored;",
+        "V[] result = new V[1];", RESOURCES),
+     "Func_ArrayLeaf_Snapshot", False, None),
     ("WriteBorrowedArray", replace_once(
         "public override V ReadFirst(V[] source) => source[0];",
         "public override V ReadFirst(V[] source) { source[0] = stored; return source[0]; }",

@@ -27,6 +27,11 @@ public abstract class ArraySlot<T>
     [Ensures("Pal.Contents(Result)[0] == 7")]
     public abstract int[] Marker();
 
+    [Frac("p")]
+    [Ensures("Result.Length == 1")]
+    [Ensures("Pal.Same(Pal.Contents(Result)[0], @this.Item)")]
+    public abstract T[] Snapshot();
+
     [Throws(typeof(InvalidOperationException), "fail")]
     [Ensures("!fail")]
     [Ensures("Pal.Same(@this.Item, value)")]
@@ -127,6 +132,13 @@ public sealed class ArrayLeaf<V> : ArrayMiddle<V>
         return result;
     }
 
+    public override V[] Snapshot()
+    {
+        V[] result = new V[1];
+        result[0] = stored;
+        return result;
+    }
+
     public override void ReplaceOrThrow(V value, bool fail)
     {
         stored = value;
@@ -173,6 +185,18 @@ public sealed class ArrayLeaf<V> : ArrayMiddle<V>
 
 public static class ArraySlotClients
 {
+    [Ensures("Result.Length == 1")]
+    [Ensures("Pal.Same(Pal.Contents(Result)[0], cell.Item)")]
+    public static T[] Snapshot<T>([Frac("p")] ArraySlot<T> cell) => cell.Snapshot();
+
+    [Ensures("Result.Length == 1")]
+    [Ensures("Pal.Same(Pal.Contents(Result)[0], value)")]
+    public static T[] InstallSnapshot<T>(T value)
+    {
+        ArraySlot<T> cell = new ArrayLeaf<T>(value);
+        return Snapshot(cell);
+    }
+
     [Ensures("Pal.Same(token.Item, value)")]
     public static void RecoverToken<T>(
         [Frac("p")] ArraySlot<T> cell, SlotToken<T> token, T value, bool fail)

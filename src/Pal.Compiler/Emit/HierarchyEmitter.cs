@@ -880,12 +880,18 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
         var pModel = ParentType(c, Names.ClassModel(parent.Name));
         var pObj = ParentType(c, Names.ClassObj(parent.Name));
         var pSelf = ParentType(c, Names.ClassType(parent.Name));
-        var table = tb.App(Names.ClassVtblValue(c.Name));
+        var defaults = IrHierarchy.VtableDefaults(c, overrides);
+        var defaultBinders = string.Concat(defaults.Select(p =>
+            $" {{| default_{Names.TypeParam(p)}: Pulse.Lib.CSharp.Inhabited.has_default {Names.TypeParam(p)} |}}"));
+        var table = defaults.IsEmpty ? tb.App(Names.ClassVtblValue(c.Name)) :
+            $"({Names.ClassVtblValue(c.Name)}{tb.Arguments}" +
+            string.Concat(c.TypeParameters.Select(p => $" #equality_{Names.TypeParam(p)}")) +
+            string.Concat(defaults.Select(p => $" #default_{Names.TypeParam(p)}")) + ")";
 
         // F33: F21's meta-argument-defaulted permission binder does not match a vtable
         // field type, so every slot is eta-expanded at the pack site.
         var vtbl = new StringBuilder();
-        vtbl.AppendLine($"let {Names.ClassVtblValue(c.Name)}{tb.Explicit} : {ParentType(c, Names.ClassVtbl(parent.Name))} = {{");
+        vtbl.AppendLine($"let {Names.ClassVtblValue(c.Name)}{tb.Explicit}{defaultBinders} : {ParentType(c, Names.ClassVtbl(parent.Name))} = {{");
         vtbl.AppendLine($"  impl = {self};");
         vtbl.AppendLine($"  inv = (fun (x: {self}) ({Perm}: perm) ({Model}: {pModel}) ->" +
                         $" {asBase} x #{Perm} {Model});");
@@ -915,8 +921,8 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
         // at the root, and an upcast is a change of invariant and not of value. A client
         // names this to say *which* object it is holding, and needs nothing of what is in it.
         var objOf = $"({Names.ClassObjOf(c.Name)} x)";
-        parts.Public($"{Names.ClassObjOf(c.Name)}{tb.Implicit} (x: {self}) : {pObj}",
-            $"let {Names.ClassObjOf(c.Name)}{tb.Implicit} (x: {self}) : {pObj} =\n" +
+        parts.Public($"{Names.ClassObjOf(c.Name)}{tb.Implicit}{defaultBinders} (x: {self}) : {pObj}",
+            $"let {Names.ClassObjOf(c.Name)}{tb.Implicit}{defaultBinders} (x: {self}) : {pObj} =\n" +
             $"  {{ pkg = {table}; rep = x; sub = Dn.mkdyn () }}");
 
         var pInvAt = $"{pMod}.{Names.ClassInvAt(parent.Name)}";
@@ -927,7 +933,7 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
         // index: dropping it is one `forget_impl` wherever the plain form is wanted, and
         // nothing recovers it once dropped, so the informative resource is what to hand back.
         parts.Code(
-            $"fn {Names.UpcastToAt(c.Name, parent.Name)}{tb.Implicit} (x: {self})" +
+            $"fn {Names.UpcastToAt(c.Name, parent.Name)}{tb.Implicit}{defaultBinders} (x: {self})" +
             $" (#{Perm}: perm) (#{Model}: erased {pModel})\n" +
             $"  requires {asBase} x #{Perm} {Model}\n" +
             $"  returns  s: {pSelf}\n" +
@@ -945,7 +951,7 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
         // test is redundant can be written at all.
         var cRep = $"({Names.ClassObjOf(c.Name)} (reveal {Witness}))";
         parts.Code(
-            $"fn {Names.DowncastFrom(c.Name, parent.Name)}{tb.Implicit}" +
+            $"fn {Names.DowncastFrom(c.Name, parent.Name)}{tb.Implicit}{defaultBinders}" +
             $" (s: {pSelf}) (#{Witness}: erased {self})" +
             $" (#{Perm}: perm) (#{Model}: erased {pModel})\n" +
             $"  requires {pInvAt} s (hide {cRep}) {Perm} {Model}\n" +

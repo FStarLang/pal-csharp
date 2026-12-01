@@ -25,6 +25,7 @@ all: $(CACHE_DIR)/PulseFacts.fst.checked $(CACHE_DIR)/StructFacts.fst.checked \
      $(CACHE_DIR)/InterfaceCastFacts.fst.checked $(CACHE_DIR)/InterfaceViewFacts.fst.checked \
      $(CACHE_DIR)/ComparerFacts.fst.checked \
      $(CACHE_DIR)/GenericDispatchFacts.fst.checked \
+     $(CACHE_DIR)/GenericDefaultDispatchFacts.fst.checked \
      $(CACHE_DIR)/GenericBorrowedDispatchFacts.fst.checked \
      $(CACHE_DIR)/GenericRecursiveDispatchFacts.fst.checked \
      $(CACHE_DIR)/GenericExceptionDispatchFacts.fst.checked \
@@ -34,6 +35,10 @@ all: $(CACHE_DIR)/PulseFacts.fst.checked $(CACHE_DIR)/StructFacts.fst.checked \
 $(CACHE_DIR)/GenericDispatchFacts.fst.checked: GenericDispatchFacts.fst
 	@mkdir -p $(CACHE_DIR)
 	$(FSTAR_EXE) $(FSTAR_OPTIONS) $(LIB_OPTIONS) GenericDispatchFacts.fst
+
+$(CACHE_DIR)/GenericDefaultDispatchFacts.fst.checked: GenericDefaultDispatchFacts.fst
+	@mkdir -p $(CACHE_DIR)
+	$(FSTAR_EXE) $(FSTAR_OPTIONS) $(LIB_OPTIONS) GenericDefaultDispatchFacts.fst
 
 $(CACHE_DIR)/GenericBorrowedDispatchFacts.fst.checked: GenericBorrowedDispatchFacts.fst $(CACHE_DIR)/GenericDispatchFacts.fst.checked
 	@mkdir -p $(CACHE_DIR)

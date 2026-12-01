@@ -31,10 +31,37 @@ public sealed class ArrayCell<Element, Stamp> : Slot<Element, Stamp>
 
 public static class LaterClient
 {
+    [Ensures("Result.Length == 1 && Pal.Same(Pal.Contents(Result)[0], value)")]
+    public static T[] Snapshot<T, Tag>(T value)
+    {
+        DefaultSlot<T, Tag> cell = new LaterDefaultLeaf<T, Tag>(value);
+        return DefaultClients.Snapshot(cell);
+    }
+
     [Ensures("Result == oldValue")]
     public static int Run(int oldValue, int newValue)
     {
         var cell = new ArrayCell<int, bool>(oldValue);
         return CellClients.Update(cell, newValue);
+    }
+
+    public sealed class LaterDefaultLeaf<Element, Stamp> : DefaultSlot<Element, Stamp>
+    {
+        private Element stored;
+
+        [Model]
+        private Element OwnValue => stored;
+
+        protected override Element Value => OwnValue;
+
+        [Ensures("Pal.Same(@this.Item, value)")]
+        public LaterDefaultLeaf(Element value) { stored = value; }
+
+        public override Element[] Snapshot()
+        {
+            Element[] result = new Element[1];
+            result[0] = stored;
+            return result;
+        }
     }
 }

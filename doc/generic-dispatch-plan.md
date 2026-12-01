@@ -1,8 +1,8 @@
 # Plan: generic substitutable dispatch, then SortedSet
 
 Status: M0's standalone foundations and M1's generic value-slot hierarchy
-translation are implemented, with the checked scope recorded below and in
-`doc/translation.md` section 40. Resource slots (M2) are in progress; inherited-body/self-call
+translation and M2's resource/exception slots are implemented, with the checked
+scope recorded below and in `doc/translation.md` section 40. Inherited-body/self-call
 semantics (M3), borrowed/interface integration (M4), and SortedSet migration
 (M5-M6) remain pending. SortedSet's caller restrictions are not yet removed.
 
@@ -197,12 +197,22 @@ inductive representation and reuses the original generic client. Recursive
 instance methods use the existing checked elimination/introduction helpers;
 constructor calls retain parameter types for nullable ownership conversions.
 
-Still pending: default-value evidence and the remaining parameter/exception
-contract audit. A generic implementation that
-allocates `new T[n]` also exposed missing default-value evidence at vtable
-installation. Retain/carry that evidence without strengthening the public
-contract based on which implementation happens to be installed; generic array
-allocation through a slot is not yet a checked case.
+Default-value evidence is captured by concrete vtable closures, as checked by
+`GenericDefaultDispatchFacts.fst`. Installation and concrete conversions acquire
+the implementation's dictionary requirements through the ordinary fixed-point
+propagation; abstract slots and base-typed clients do not. Generic array
+allocation is checked through intermediate bases, reordered and extra leaf
+parameters, closed instantiations, open-class constructors, and a later unit.
+The controls reject a wrong snapshot and guard against dictionary leakage into
+base interfaces and clients.
+
+The contract audit covers inherited parameter metadata, requires/ensures,
+preserves, throws, unconditional postcondition counts, and receiver permission.
+Open-class splitting clears the moved body's contract before inheritance and
+keeps body-specific default requirements off the abstract declaration. Throwing
+open-class array results are checked. The M2 exit gate is met for the documented
+value, array, object, and value-ref/out shapes; iterator/borrowed-owner packaging
+is M4, not an implied extension of these results.
 
 - Derive the slot ABI, implementation adapter, and call wrapper from one canonical
   contract/resource plan, sharing machinery with `MethodPlan` where appropriate.

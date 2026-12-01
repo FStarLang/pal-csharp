@@ -255,28 +255,51 @@ public static partial class FrontendPass
     /// </summary>
     private static void PropagateDefaults(ImmutableArray<IrDecl>.Builder declarations, ImmutableArray<IrDecl> context)
     {
+        var classes = declarations.OfType<IrClass>().Concat(context.OfType<IrClass>())
+            .GroupBy(c => c.Name).ToDictionary(g => g.Key, g => g.First());
+        var hierarchy = new IrHierarchy(classes.Values);
         bool changed;
         do
         {
             changed = false;
             var byName = declarations.OfType<IrMethod>().Concat(context.OfType<IrMethod>()).GroupBy(m => m.Name)
                 .ToDictionary(g => g.Key, g => g.First());
+            var captured = classes.Values.Where(c => !c.IsAbstract && c.BaseType is not null)
+                .ToDictionary(c => c.Name, c => IrHierarchy.VtableDefaults(c, byName.Values));
             for (var i = 0; i < declarations.Count; i++)
             {
                 if (declarations[i] is not IrMethod { Body: { } body } m) continue;
                 var needed = new HashSet<string>(m.DefaultedTypeParameters);
+                void Need(IrType type)
+                {
+                    foreach (var name in DefaultedIn(type))
+                        if (m.TypeParameters.Contains(name)) needed.Add(name);
+                }
+                void Capture(IrClassType instance)
+                {
+                    if (!captured.TryGetValue(instance.Name, out var defaults) || defaults.IsEmpty) return;
+                    var substitution = TypeSubstitution.Bind(classes[instance.Name], instance);
+                    foreach (var name in defaults) Need(substitution[name]);
+                }
                 foreach (var call in CallsIn(body))
                 {
-                    if (!byName.TryGetValue(call.Callee, out var callee)) continue;
+                    if (!byName.TryGetValue(call.Callee, out var callee) || callee.IsAbstract) continue;
                     foreach (var tp in callee.DefaultedTypeParameters)
                     {
                         var k = callee.TypeParameters.IndexOf(tp);
                         if (k >= 0 && k < call.TypeArguments.Length)
-                            foreach (var name in DefaultedIn(call.TypeArguments[k]))
-                                if (m.TypeParameters.Contains(name))
-                                    needed.Add(name);
+                            Need(call.TypeArguments[k]);
                     }
                 }
+                foreach (var conversion in ExpressionsIn(body).OfType<IrConvert>())
+                {
+                    if (conversion.Operand.Type is not IrClassType source ||
+                        conversion.Target is not IrClassType target || source.Name == target.Name) continue;
+                    if (hierarchy.View(source, target.Name) is not null) Capture(source);
+                    else if (hierarchy.View(target, source.Name) is not null) Capture(target);
+                }
+                if (m.ConstructsLeaf is { } leaf && m.ReturnType is IrClassType constructed)
+                    Capture(constructed with { Name = leaf });
                 if (needed.Count == m.DefaultedTypeParameters.Length) continue;
                 declarations[i] = m with
                 {
@@ -289,11 +312,14 @@ public static partial class FrontendPass
 
     // The calls of a body, with those in a statement expression's prelude (R32.12's write-back).
     private static IEnumerable<IrCall> CallsIn(IrStmt body) =>
+        ExpressionsIn(body).OfType<IrCall>();
+
+    private static IEnumerable<IrExpr> ExpressionsIn(IrStmt body) =>
         Passes.Check.Statements(body).SelectMany(Passes.Check.Expressions)
             .SelectMany(Passes.Check.Subexpressions)
             .SelectMany(e => e is IrStmtExpr se
-                ? se.Prelude.SelectMany(CallsIn)
-                : e is IrCall c ? [c] : Enumerable.Empty<IrCall>());
+                ? se.Prelude.SelectMany(ExpressionsIn).Prepend(e)
+                : [e]);
 
     // R22.22. The type parameters a `has_default` instance at `t` is resolved from: `t`
     // itself, or those of a tuple's or a struct's arguments (their instances are built

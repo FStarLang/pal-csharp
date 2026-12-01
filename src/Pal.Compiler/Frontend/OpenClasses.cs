@@ -125,6 +125,8 @@ internal static class OpenClasses
                 Requires = [],
                 Ensures = [],
                 Preserves = [],
+                Throws = [],
+                UnconditionalEnsures = 0,
             });
         }
     }
@@ -207,6 +209,8 @@ internal static class OpenClasses
                 Requires = [],
                 Ensures = [],
                 Preserves = [],
+                Throws = [],
+                UnconditionalEnsures = 0,
             };
 
             // An `override` fills a slot declared further up, and §9.9 never re-declares
@@ -214,7 +218,10 @@ internal static class OpenClasses
             // methods alone. So the body only moves, and the half declares nothing.
             if (m.Overrides is not null) { declarations[i] = moved; continue; }
 
-            declarations[i] = m with { IsAbstract = true, Body = null, PulseBody = null };
+            declarations[i] = m with
+            {
+                IsAbstract = true, Body = null, PulseBody = null, DefaultedTypeParameters = [],
+            };
             declarations.Add(moved);
         }
 

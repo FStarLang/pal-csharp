@@ -56,6 +56,14 @@ public sealed class IrHierarchy(IEnumerable<IrClass> declarations)
     private readonly Dictionary<string, IrClass> _classes =
         declarations.GroupBy(c => c.Name).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
 
+    public static ImmutableArray<string> VtableDefaults(IrClass declaration, IEnumerable<IrMethod> methods)
+    {
+        var needed = new HashSet<string>(methods
+            .Where(m => m.DeclaringClass == declaration.Name && m.Overrides is not null)
+            .SelectMany(m => m.DefaultedTypeParameters));
+        return [.. declaration.TypeParameters.Where(needed.Contains)];
+    }
+
     public static IrClassType Self(IrClass declaration) => new(declaration.Name)
     {
         TypeArguments = [.. declaration.TypeParameters.Select(p => (IrType)new IrTypeParamType(p))],
