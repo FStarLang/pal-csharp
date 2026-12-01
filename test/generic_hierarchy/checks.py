@@ -8,6 +8,7 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 SOURCE = (HERE / "Cells.cs").read_text()
+RESOURCES = (HERE / "Resources.cs").read_text()
 
 
 def run(command):
@@ -15,28 +16,43 @@ def run(command):
                           stderr=subprocess.STDOUT, timeout=120)
 
 
-def replace_once(before, after):
-    if before not in SOURCE:
+def replace_once(before, after, source=SOURCE):
+    if before not in source:
         raise SystemExit(f"missing mutation site: {before}")
-    return SOURCE.replace(before, after, 1)
+    return source.replace(before, after, 1)
 
 
 (HERE / "obj").mkdir(exist_ok=True)
 cases = [
-    ("Positive", SOURCE, "Func_DirectCell_Replace", True),
+    ("Positive", SOURCE, "Func_DirectCell_Replace", True, None),
     ("WrongOldValue", replace_once("return previous;", "return value;"),
-     "Func_DirectCell_Replace", False),
+     "Func_DirectCell_Replace", False, None),
     ("WrongClientValue", replace_once("Pal.Assert(Pal.Same(current, value));",
                                      "Pal.Assert(Pal.Same(current, previous));"),
-     "Func_CellClients_Update", False),
+     "Func_CellClients_Update", False, None),
+    ("WrongArrayContents", replace_once("buffer[0] = old;", "buffer[0] = stored;", RESOURCES),
+     "Func_ArrayLeaf_Exchange", False, None),
+    ("WriteBorrowedArray", replace_once(
+        "public override V ReadFirst(V[] source) => source[0];",
+        "public override V ReadFirst(V[] source) { source[0] = stored; return source[0]; }",
+        RESOURCES), "Func_ArrayLeaf_ReadFirst", False, "PALCS0305"),
+    ("WrongThrowDomain", replace_once(
+        "if (fail) throw new InvalidOperationException();",
+        "if (!fail) throw new InvalidOperationException();", RESOURCES),
+     "Func_ArrayLeaf_ReplaceOrThrow", False, None),
 ]
-for label, text, module, positive in cases:
+for label, text, module, positive, diagnostic in cases:
     with tempfile.TemporaryDirectory(prefix="dispatch-", dir=HERE / "obj") as work:
         work = Path(work)
         source, out, cache = work / "Cells.cs", work / "out", work / "_cache"
         source.write_text(text)
         cache.mkdir()
         translated = run([ROOT / "src/Pal.Tool/bin/Debug/net10.0/palcs", "-o", out, source])
+        if diagnostic:
+            if translated.returncode == 0 or diagnostic not in translated.stdout:
+                raise SystemExit(translated.stdout or f"{label} was not rejected by {diagnostic}")
+            print(f"rejected: {label}")
+            continue
         if translated.returncode:
             raise SystemExit(translated.stdout)
         name = f"DispatchProbe_{label}"

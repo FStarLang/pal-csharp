@@ -519,6 +519,11 @@ public sealed class PulseEmitter(DiagnosticBag diagnostics)
                         new Provenance(Names.DispatchAt(ab.Name, Names.Member(v.Name, v.DeclaringClass!)), v.Loc),
                         new Provenance(Names.Dispatch(ab.Name, Names.Member(v.Name, v.DeclaringClass!)), v.Loc),
                     }),
+                    .. Visible(ab).Where(v => !v.Throws.IsEmpty).SelectMany(v => new[]
+                    {
+                        new Provenance(HierarchyEmitter.InvokeName(ab, v), v.Loc),
+                        new Provenance(Names.DispatchAt(ab.Name, Names.Member(v.Name, v.DeclaringClass!)) + "_outcome", v.Loc),
+                    }),
                     .. ab.Observations.Select(o =>
                         new Provenance(Names.Observation(ab.Name, o.Name), o.Loc)),
                     // R9.18. An intermediate class adds the derived vtable that presents it
@@ -643,6 +648,10 @@ public sealed class PulseEmitter(DiagnosticBag diagnostics)
                         .Select(i => new Provenance($"{construct}__split{i}", decl.Loc))],
                 _ => [new Provenance(construct, decl.Loc)],
             };
+            if (decl is IrMethod { Throws.IsEmpty: false } throwing)
+                origin = [.. origin,
+                    new Provenance(Names.FunctionOutcome(throwing.Name), decl.Loc),
+                    new Provenance(Names.FunctionNoThrow(throwing.Name), decl.Loc)];
 
             modules.Add(module with { Origin = origin });
 

@@ -2,7 +2,7 @@
 
 Status: M0's standalone foundations and M1's generic value-slot hierarchy
 translation are implemented, with the checked scope recorded below and in
-`doc/translation.md` section 40. Resource slots (M2), inherited-body/self-call
+`doc/translation.md` section 40. Resource slots (M2) are in progress; inherited-body/self-call
 semantics (M3), borrowed/interface integration (M4), and SortedSet migration
 (M5-M6) remain pending. SortedSet's caller restrictions are not yet removed.
 
@@ -177,6 +177,24 @@ and a later-added leaf without re-verifying the client's body against each leaf.
 ### M2. Resource-aware and exception-aware dispatch slots
 
 Depends on M1 and M0's resource studies.
+
+Implemented first slice: slot types, implementation adapters, and dispatch
+wrappers use `MethodPlan` for the same resource/contract calculation as ordinary
+methods. Array parameters inherit their permission annotations from the base;
+generic array reads and mutations, owned array results, and intermediate-class
+forwarding are checked by `test/generic_hierarchy/Resources.cs`. Negative controls
+reject an incorrect array update and writing an array borrowed at a fraction.
+Declared throws clauses are inherited, and native-outcome adapters restore the
+indexed/plain receiver on both exits. Checked clients forward exceptions, catch
+after mutation, retain array ownership/length, and receive owned results only on
+the normal exit. A false exception-domain control is rejected.
+
+Still pending: owned-object and ref/out slots and the remaining
+parameter/exception contract audit. A generic implementation that
+allocates `new T[n]` also exposed missing default-value evidence at vtable
+installation. Retain/carry that evidence without strengthening the public
+contract based on which implementation happens to be installed; generic array
+allocation through a slot is not yet a checked case.
 
 - Derive the slot ABI, implementation adapter, and call wrapper from one canonical
   contract/resource plan, sharing machinery with `MethodPlan` where appropriate.

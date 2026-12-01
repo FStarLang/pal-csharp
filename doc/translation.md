@@ -13584,3 +13584,43 @@ Higher-rank method-generic virtual slots remain refused with `PALCS0545`.
 Inheriting bodies from a generic concrete base remains refused with `PALCS0581`
 until M3 supplies body substitution and virtual self-call checking. This does
 not prevent constructing a generic open class's own generated leaf.
+
+### R40.9. One contract plan for array-bearing slots
+
+The slot type, derived adapter, indexed wrapper, and plain wrapper now use
+`MethodPlan`, as an ordinary method does. A receiver binding supplies only its
+representation type, model view, and ownership predicate; parameter ownership,
+pre/post scopes, existential post-state models, and pure/resource clauses are
+computed by the shared planner. Slot binders follow the ordinary method order.
+The existing indexed pack/unpack proof restores the receiver while framing the
+other resources.
+
+Array parameters own their contents, or borrow them at the base declaration's
+fraction. Override parameters inherit that metadata. Mutable arrays return a
+post-state sequence and retain their length on both exits; fractional arrays retain their original contents. An array
+result transfers ownership of its contents to the caller. The same rules apply
+when an intermediate class forwards a slot through its derived vtable.
+
+`test/generic_hierarchy/Resources.cs` checks generic array borrowing and exchange,
+a concrete-element owned array result, inherited parameter permissions, and a
+base-typed client with precise contents assertions. Controls reject an incorrect
+exchange and writing through an inherited fractional parameter. Owned-object/ref/out signatures and default-value evidence for
+generic allocation in overrides remain unfinished; these results do not claim
+the whole resource-aware ABI.
+
+### R40.10. Exception-aware slot cleanup
+
+A throwing slot has result `native_outcome exn R` and an explicitly eta-expanded
+`exit_post` over the shared plan's normal and exceptional postconditions. A
+private adapter exposes that outcome as data. Each derived/indexed/plain wrapper
+restores its receiver ownership on both branches, then returns the normal value
+or re-raises the exception. Exceptional postconditions contain the parameter
+resources, not ownership of a result that was never returned. Overrides inherit
+the base's throws clauses; an override-local replacement contract is rejected.
+
+The explicit outcome lambda follows `GenericExceptionDispatchFacts`: a partially
+applied `exit_post` does not elaborate the raw-outcome invocation as a stateful
+call in the pinned Pulse version. `Resources.cs` checks mutation-before-throw,
+resource restoration through intermediate/base dispatch, array length retained
+through a catch invariant, and an owned result on the normal exit of a throwing
+slot. These contracts do not assert rollback on exceptions.

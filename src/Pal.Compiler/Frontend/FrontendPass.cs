@@ -353,7 +353,7 @@ public static partial class FrontendPass
                 hierarchy.View(IrHierarchy.Self(owner), declaring.Name) is { } instance)
                 v = new ContractSubstitution(TypeSubstitution.Bind(declaring, instance)).Signature(v);
 
-            if (o.Requires.Length + o.Ensures.Length + o.Preserves.Length > 0)
+            if (o.Requires.Length + o.Ensures.Length + o.Preserves.Length + o.Throws.Length > 0)
             {
                 diagnostics.Error("PALCS0544", o.Loc,
                     $"`{o.Name}` overrides `{v.Name}` and carries its own contract. A virtual " +
@@ -377,9 +377,13 @@ public static partial class FrontendPass
 
             declarations[i] = o with
             {
+                Parameters = [.. o.Parameters.Zip(v.Parameters, (implementation, contract) =>
+                    contract with { Loc = implementation.Loc, Type = implementation.Type })],
                 Requires = v.Requires,
                 Ensures = v.Ensures,
                 Preserves = v.Preserves,
+                Throws = v.Throws,
+                UnconditionalEnsures = v.UnconditionalEnsures,
                 IsReadOnly = v.IsReadOnly,
             };
         }

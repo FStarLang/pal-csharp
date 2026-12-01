@@ -34,10 +34,11 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
 
     /// <summary>R9.16. The erased leaf value a downcast names: the caller's knowledge.</summary>
     private const string Witness = "c";
-    private const string Ret = "ret";
+    private const string Ret = Names.Result;
 
     /// <summary>The permission a mutating slot demands: all of it.</summary>
     private const string Full = "1.0R";
+    private const string Effects = "Pulse.Lib.Effects.Rules";
 
     // =======================================================================
     // The abstract class
@@ -199,6 +200,7 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
         // the parent's `impl` this class's *reference* type rather than a leaf's
         // representation, and so what lets a leaf implement one vtable and get every
         // ancestor's for free.
+        foreach (var v in slots.Where(v => !v.Throws.IsEmpty)) EmitInvoke(parts, c, v);
         if (parent is not null) EmitDerived(parts, c, parent, inherited);
 
         // R9.8/R9.17. F29 promotes the pair into `dyn`, which is `Type0` and therefore
@@ -460,14 +462,11 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
                        $" {asBase} qp x {Perm} {Model});");
         foreach (var v in inherited)
         {
-            var moves = !v.IsReadOnly;
-            var args = string.Concat(Value(v).Select(p => $" ({Names.Local(p.Name)}: {Types.Render(p.Type)})"));
+            var plan = SlotPlan(parent, v, "x", "qp.impl",
+                (p, m) => $"{asBase} qp x {p} {m}", c);
             var pass = string.Concat(Value(v).Select(p => " " + Names.Local(p.Name)));
-            var permB = moves ? "" : $" (#{Perm}: perm)";
-            var permA = moves ? "" : $" #{Perm}";
-            pkg.AppendLine($"  {Names.VtblSlot(Member(v))} = (fun (x: qp.impl){args}{permB}" +
-                           $" (#{Model}: erased {pModel}) ->");
-            pkg.AppendLine($"    {Names.ClassPkgSlot(c.Name, Member(v))} qp x{pass}{permA} #{Model});");
+            pkg.AppendLine($"  {Names.VtblSlot(Member(v))} = (fun {string.Join(" ", plan.Binders)} ->");
+            pkg.AppendLine($"    {Names.ClassPkgSlot(c.Name, Member(v))} qp x{pass}{GhostArguments(plan)});");
         }
         pkg.AppendLine($"  vshare = (fun (x: qp.impl) (#{Perm}: perm) (#{Model}: erased {pModel}) ->");
         pkg.AppendLine($"    {Names.ClassPkgSlot(c.Name, "share")} qp x #{Perm} #{Model});");
@@ -503,23 +502,22 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
         var pMod = Names.ClassModule(parent.Name);
         var pModel = ParentType(c, Names.ClassModel(parent.Name));
         var asBase = Names.ClassAsBase(c.Name, parent.Name);
-        var (pre, post) = Contract(parent, v, Model, out var moves, c);
+        var moves = !v.IsReadOnly;
+        var plan = SlotPlan(parent, v, "x", "qp.impl",
+            (p, m) => $"{asBase} qp x {p} {m}", c);
         var perm = moves ? Full : Perm;
         var own = "own";
         var postOwn = "post_own";
         var args = string.Concat(Value(v).Select(p => " " + Names.Local(p.Name)));
-        var binders = string.Concat(Value(v).Select(p => $" ({Names.Local(p.Name)}: {Types.Render(p.Type)})"));
-        var permBinder = moves ? "" : $" (#{Perm}: perm)";
         var isVoid = v.ReturnType is IrPrim { Kind: PrimKind.Void };
 
         var sig = new StringBuilder();
         sig.AppendLine($"fn {Names.ClassPkgSlot(c.Name, Member(v))}{tb.Implicit} (qp: {tb.App(Names.ClassVtbl(c.Name))})" +
-                       $" (x: qp.impl){binders}{permBinder} (#{Model}: erased {pModel})");
-        sig.AppendLine($"  requires {asBase} qp x {perm} {Model}{Pure(pre)}");
+                       $" {string.Join(" ", plan.Binders)}");
+        sig.AppendLine($"  requires {plan.Requires}");
         if (!isVoid) sig.AppendLine($"  returns  {Ret}: {Types.Render(v.ReturnType)}");
-        sig.Append(moves
-            ? $"  ensures  exists* {PostModel}. {asBase} qp x {perm} {PostModel}{Pure(post)}"
-            : $"  ensures  {asBase} qp x {perm} {Model}{Pure(post)}");
+        sig.Append($"  ensures  {plan.Ensures}");
+        if (plan.Raises is not null) sig.Append($"\n  raises {plan.Raises}");
 
         var body = new StringBuilder();
         body.AppendLine("{");
@@ -527,20 +525,23 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
         body.AppendLine($"  with {own}. assert (qp.inv x {perm} {own});");
         // F31: a stored Pulse computation must be let-bound before it is applied.
         body.AppendLine($"  let f = qp.{Names.VtblSlot(Member(v))};");
+        if (plan.Raises is not null) body.AppendLine($"  let invoke = {InvokeName(c, v)}{tb.Arguments};");
         // R9.12b, the same rule at the other dispatch site: bound when there is a value,
         // returned after the fold, in both branches.
-        var call = $"f x{args}{(moves ? "" : $" #{Perm}")} #{own};";
-        body.AppendLine(isVoid ? $"  {call}" : $"  let {Ret}0 = {call}");
+        var call = plan.Raises is null
+            ? $"f x{args}{GhostArguments(plan, own)}"
+            : $"invoke qp x{args}{GhostArguments(plan, own)}";
+        var cleanup = new StringBuilder();
         if (moves)
         {
-            body.AppendLine($"  with {postOwn}. assert (qp.inv x {perm} {postOwn});");
-            body.AppendLine($"  fold ({asBase} qp x {perm} ({Names.ClassForget(c.Name)} {postOwn}));");
+            cleanup.AppendLine($"  with {postOwn}. assert (qp.inv x {perm} {postOwn});");
+            cleanup.AppendLine($"  fold ({asBase} qp x {perm} ({Names.ClassForget(c.Name)} {postOwn}));");
         }
         else
         {
-            body.AppendLine($"  fold ({asBase} qp x {perm} {Model});");
+            cleanup.AppendLine($"  fold ({asBase} qp x {perm} {Model});");
         }
-        if (!isVoid) body.AppendLine($"  {Ret}0");
+        body.Append(CallAndRestore(call, cleanup.ToString(), !isVoid, plan.Raises is not null));
         body.Append("}");
         parts.Private(sig + "\n" + body);
     }
@@ -631,24 +632,12 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
     /// </summary>
     private string SlotType(IrClass c, IrMethod v)
     {
-        var model = TypeBinders.Of(c).App(Names.ClassModel(c.Name));
-        var (pre, post) = Contract(c, v, Model, out var moves);
-
-        var binders = new StringBuilder("x: impl");
-        foreach (var p in Value(v)) binders.Append($" -> {Names.Local(p.Name)}: {Types.Render(p.Type)}");
-        // R4.11b/F26: a read-only slot is generalised over the permission, so a shape held
-        // at any fraction may be measured; a mutating one demands all of it.
-        if (!moves) binders.Append($" -> #{Perm}: perm");
-        binders.Append($" -> #{Model}: erased {model}");
-
-        var perm = moves ? Full : Perm;
-        var result = Types.Render(v.ReturnType);
-        var body = new StringBuilder();
-        body.Append($"{binders} ->\n           stt {result} (inv x {perm} {Model}{Pure(pre)})\n");
-        body.Append(moves
-            ? $"                      (fun {Ret} -> exists* {PostModel}. inv x {perm} {PostModel}{Pure(post)})"
-            : $"                      (fun {Ret} -> inv x {perm} {Model}{Pure(post)})");
-        return body.ToString();
+        var plan = SlotPlan(c, v, "x", "impl", (p, m) => $"inv x {p} {m}");
+        var binders = string.Join(" -> ", plan.Binders.Select(b => b.Substring(1, b.Length - 2)));
+        var result = plan.Raises is null ? Types.Render(v.ReturnType)
+            : $"{Effects}.native_outcome exn ({Types.Render(v.ReturnType)})";
+        return $"{binders} ->\n           stt ({result}) ({plan.Requires})\n" +
+               $"                      ({OutcomePost(plan)})";
     }
 
     /// <summary>R9.12. The dispatching wrapper, at the index and then plain (R9.10).</summary>
@@ -661,23 +650,25 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
         var at = Names.ClassAt(c.Name);
         var invAt = Names.ClassInvAt(c.Name);
         var inv = Names.ClassInv(c.Name);
-        var (pre, post) = Contract(c, v, Model, out var moves);
+        var moves = !v.IsReadOnly;
         var perm = moves ? Full : Perm;
         var args = string.Concat(Value(v).Select(p => " " + Names.Local(p.Name)));
-        var binders = string.Concat(Value(v).Select(p => $" ({Names.Local(p.Name)}: {Types.Render(p.Type)})"));
-        var permBinder = moves ? "" : $" (#{Perm}: perm)";
+        var indexed = SlotPlan(c, v, "s", self, (p, m) => $"{invAt} s {Obj} {p} {m}");
+        var plain = SlotPlan(c, v, "s", self, (p, m) => $"{inv} s #{p} {m}");
+        var ghosts = GhostArguments(indexed);
         var returns = v.ReturnType is IrPrim { Kind: PrimKind.Void }
             ? "" : $"  returns {Ret}: {Types.Render(v.ReturnType)}\n";
 
         // The indexed form is the one that dispatches (R9.10).
         var sb = new StringBuilder();
-        sb.AppendLine($"fn {Names.DispatchAt(c.Name, Member(v))}{tb.Explicit} (s: {self}){binders}" +
-                      $" (#{Obj}: erased {obj}){permBinder} (#{Model}: erased {model})");
-        sb.AppendLine($"  requires {invAt} s {Obj} {perm} {Model}{Pure(pre)}");
+        sb.AppendLine($"fn {Names.DispatchAt(c.Name, Member(v))}{tb.Explicit} " +
+                      $"{string.Join(" ", indexed.Binders.Where(b => !b.StartsWith("(#", StringComparison.Ordinal)))}" +
+                      $" (#{Obj}: erased {obj}) " +
+                      string.Join(" ", indexed.Binders.Where(b => b.StartsWith("(#", StringComparison.Ordinal))));
+        sb.AppendLine($"  requires {indexed.Requires}");
         sb.Append(returns);
-        sb.Append(moves
-            ? $"  ensures  exists* {PostModel}. {invAt} s {Obj} {perm} {PostModel}{Pure(post)}"
-            : $"  ensures  {invAt} s {Obj} {perm} {Model}{Pure(post)}");
+        sb.Append($"  ensures  {indexed.Ensures}");
+        if (indexed.Raises is not null) sb.Append($"\n  raises {indexed.Raises}");
 
         var body = new StringBuilder();
         body.AppendLine("{");
@@ -690,6 +681,7 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
         body.AppendLine($"  unfold ({at} ob {perm} {Model});");
         // F31: a stored Pulse computation must be let-bound before it is applied.
         body.AppendLine($"  let f = ob.pkg.{Names.VtblSlot(Member(v))};");
+        if (indexed.Raises is not null) body.AppendLine($"  let invoke = {InvokeName(c, v)}{tb.Arguments};");
         // R9.12b. The slot's result is bound exactly when the slot has one, and returned
         // after the invariant is folded back, in both branches. It used to be bound only in
         // the read-only branch, so a virtual method that *both* mutated and returned a
@@ -697,56 +689,68 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
         // unit from a `fold` -- ill-typed F* with `0 error(s)`, and reachable from the
         // subset §9 already shipped.
         var returnsValue = v.ReturnType is not IrPrim { Kind: PrimKind.Void };
-        var call = $"f ob.rep{args}{(moves ? "" : $" #{Perm}")} #{Model};";
-        body.AppendLine(returnsValue ? $"  let v = {call}" : $"  {call}");
+        var call = indexed.Raises is null ? $"f ob.rep{args}{ghosts}"
+            : $"invoke ob.pkg ob.rep{args}{ghosts}";
+        var cleanup = new StringBuilder();
         if (moves)
         {
-            body.AppendLine($"  with {PostModel}. assert (ob.pkg.inv ob.rep {perm} {PostModel});");
-            body.AppendLine($"  fold ({at} ob {perm} {PostModel});");
-            body.AppendLine($"  rewrite ({at} ob {perm} {PostModel}) as ({at} {Obj} {perm} {PostModel});");
-            body.AppendLine($"  fold ({invAt} s {Obj} {perm} {PostModel});");
+            cleanup.AppendLine($"  with {PostModel}. assert (ob.pkg.inv ob.rep {perm} {PostModel});");
+            cleanup.AppendLine($"  fold ({at} ob {perm} {PostModel});");
+            cleanup.AppendLine($"  rewrite ({at} ob {perm} {PostModel}) as ({at} {Obj} {perm} {PostModel});");
+            cleanup.AppendLine($"  fold ({invAt} s {Obj} {perm} {PostModel});");
         }
         else
         {
-            body.AppendLine($"  fold ({at} ob {perm} {Model});");
-            body.AppendLine($"  rewrite ({at} ob {perm} {Model}) as ({at} {Obj} {perm} {Model});");
-            body.AppendLine($"  fold ({invAt} s {Obj} {perm} {Model});");
+            cleanup.AppendLine($"  fold ({at} ob {perm} {Model});");
+            cleanup.AppendLine($"  rewrite ({at} ob {perm} {Model}) as ({at} {Obj} {perm} {Model});");
+            cleanup.AppendLine($"  fold ({invAt} s {Obj} {perm} {Model});");
         }
-        if (returnsValue) body.AppendLine("  v");
+        body.Append(CallAndRestore(call, cleanup.ToString(), returnsValue, indexed.Raises is not null));
         body.Append("}");
         parts.Code(sb.ToString(), "\n" + body);
+
+        var rawIndexed = Names.DispatchAt(c.Name, Member(v)) + "_outcome";
+        if (indexed.Raises is not null)
+        {
+            parts.Private($"let {rawIndexed}{tb.Explicit} " +
+                $"{string.Join(" ", indexed.Binders.Where(b => !b.StartsWith("(#", StringComparison.Ordinal)))}" +
+                $" (#{Obj}: erased {obj}) " +
+                string.Join(" ", indexed.Binders.Where(b => b.StartsWith("(#", StringComparison.Ordinal))) +
+                $"\n  : stt ({Effects}.outcome exn ({Types.Render(v.ReturnType)}))" +
+                $" ({indexed.Requires}) ({OutcomePost(indexed)}) =\n" +
+                $"  {Names.DispatchAt(c.Name, Member(v))}{tb.Arguments} s{args} #{Obj}{ghosts}");
+        }
 
         // R9.10. The plain form is the indexed one composed with forgetting, so there is
         // one dispatching body per method and not two.
         var sb2 = new StringBuilder();
-        sb2.AppendLine($"fn {Names.Dispatch(c.Name, Member(v))}{tb.Explicit} (s: {self}){binders}" +
-                       $"{permBinder} (#{Model}: erased {model})");
-        sb2.AppendLine($"  requires {inv} s #{perm} {Model}{Pure(pre)}");
+        sb2.AppendLine($"fn {Names.Dispatch(c.Name, Member(v))}{tb.Explicit} {string.Join(" ", plain.Binders)}");
+        sb2.AppendLine($"  requires {plain.Requires}");
         sb2.Append(returns);
-        sb2.Append(moves
-            ? $"  ensures  exists* {PostModel}. {inv} s #{perm} {PostModel}{Pure(post)}"
-            : $"  ensures  {inv} s #{perm} {Model}{Pure(post)}");
+        sb2.Append($"  ensures  {plain.Ensures}");
+        if (plain.Raises is not null) sb2.Append($"\n  raises {plain.Raises}");
 
         var body2 = new StringBuilder();
         body2.AppendLine("{");
         body2.AppendLine($"  unfold ({inv} s #{perm} {Model});");
         body2.AppendLine($"  with {Obj}. assert ({at}{tb.ImplicitArguments} {Obj} {perm} {Model});");
         body2.AppendLine($"  fold ({invAt} s (hide {Obj}) {perm} {Model});");
-        var inner = $"{Names.DispatchAt(c.Name, Member(v))}{tb.Arguments} s{args} #(hide {Obj})" +
-                    $"{(moves ? "" : $" #{Perm}")} #{Model};";
+        var innerName = plain.Raises is null ? Names.DispatchAt(c.Name, Member(v)) : rawIndexed;
+        if (plain.Raises is not null) body2.AppendLine($"  let invoke = {innerName}{tb.Arguments};");
+        var inner = $"{(plain.Raises is null ? innerName + tb.Arguments : "invoke")} s{args} #(hide {Obj}){ghosts}";
         // R9.12b once more: forgetting is ghost and returns unit, so a value the indexed
         // form produced has to be carried across it in both branches.
-        body2.AppendLine(returnsValue ? $"  let v = {inner}" : $"  {inner}");
+        var cleanup2 = new StringBuilder();
         if (moves)
         {
-            body2.AppendLine($"  with {PostModel}. assert ({invAt} s (hide {Obj}) {perm} {PostModel});");
-            body2.AppendLine($"  {Names.ClassForgetImpl(c.Name)} s (hide {Obj}) #{perm} #{PostModel};");
+            cleanup2.AppendLine($"  with {PostModel}. assert ({invAt} s (hide {Obj}) {perm} {PostModel});");
+            cleanup2.AppendLine($"  {Names.ClassForgetImpl(c.Name)} s (hide {Obj}) #{perm} #{PostModel};");
         }
         else
         {
-            body2.AppendLine($"  {Names.ClassForgetImpl(c.Name)} s (hide {Obj}) #{perm} #{Model};");
+            cleanup2.AppendLine($"  {Names.ClassForgetImpl(c.Name)} s (hide {Obj}) #{perm} #{Model};");
         }
-        if (returnsValue) body2.AppendLine("  v");
+        body2.Append(CallAndRestore(inner, cleanup2.ToString(), returnsValue, plain.Raises is not null));
         body2.Append("}");
         parts.Code(sb2.ToString(), "\n" + body2);
     }
@@ -889,19 +893,12 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
         {
             var o = overrides.FirstOrDefault(m => Member(m) == Member(v));
             if (o is null) continue;
-            var moves = !v.IsReadOnly;
-            var args = string.Concat(Value(v).Select(p => $" ({Names.Local(p.Name)}: {Types.Render(p.Type)})"));
+            var plan = SlotPlan(parent, v, "x", self,
+                (p, m) => $"{asBase} x #{p} {m}", c);
             var pass = string.Concat(Value(v).Select(p => " " + Names.Local(p.Name)));
-            var permB = moves ? "" : $" (#{Perm}: perm)";
-            var permA = moves ? "" : $" #{Perm}";
-            vtbl.AppendLine($"  {Names.VtblSlot(Member(v))} = (fun (x: {self}){args}{permB}" +
-                            $" (#{Model}: erased {pModel}) ->");
-            // The slot's binder order is fixed by the vtable type; the implementation's is
-            // fixed by R4.10, which threads the model binder before R4.11b's permission.
-            // The eta-expansion is where the two meet, and it is the only place they have
-            // to: neither side bends towards the other.
+            vtbl.AppendLine($"  {Names.VtblSlot(Member(v))} = (fun {string.Join(" ", plan.Binders)} ->");
             vtbl.AppendLine($"    {Names.FunctionModule(o.Name)}.{Names.Function(o.Name)}" +
-                            $"{tb.Arguments} x{pass} #{Model}{permA});");
+                            $"{tb.Arguments} x{pass}{GhostArguments(plan)});");
         }
         // R9.11. The leaf already has R3.10d's bodies; they are lifted to the base model by
         // the same `as_B` view every method goes through.
@@ -1022,8 +1019,12 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
     /// </summary>
     public static bool Admissible(IrMethod v) =>
         Value(v).All(p => p.Mode == ParamMode.Value &&
-                          p.Type is IrPrim { IsMachineInt: true } or IrPrim { Kind: PrimKind.Bool } or IrTypeParamType)
-        && v.ReturnType is IrPrim or IrTypeParamType;
+                          (ValueType(p.Type) || p.Type is IrArrayType a && ValueType(a.Element)))
+        && (v.ReturnType is IrPrim or IrTypeParamType ||
+            v.ReturnType is IrArrayType a && ValueType(a.Element));
+
+    private static bool ValueType(IrType type) =>
+        type is IrPrim { IsMachineInt: true } or IrPrim { Kind: PrimKind.Bool } or IrTypeParamType;
 
     /// <summary>R9.3-adjacent: a virtual method takes and returns values only.</summary>
     public bool CheckVirtual(IrClass c, IrMethod v)
@@ -1037,7 +1038,7 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
         }
         foreach (var p in Value(v))
         {
-            if (p.Type is IrPrim { IsMachineInt: true } or IrPrim { Kind: PrimKind.Bool } or IrTypeParamType
+            if ((ValueType(p.Type) || p.Type is IrArrayType a && ValueType(a.Element))
                 && p.Mode == ParamMode.Value) continue;
             diagnostics.Error("PALCS0545", p.Loc,
                 $"`{c.Name}.{Member(v)}` is `abstract` and takes `{p.Name}`, which is not a plain value. " +
@@ -1046,7 +1047,8 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
                 "have a reading that does not depend on the implementation.");
             return false;
         }
-        if (v.ReturnType is IrPrim or IrTypeParamType) return true;
+        if (v.ReturnType is IrPrim or IrTypeParamType ||
+            v.ReturnType is IrArrayType array && ValueType(array.Element)) return true;
         diagnostics.Error("PALCS0545", v.Loc,
             $"`{c.Name}.{Member(v)}` is `abstract` and returns `{v.ReturnType}`. A vtable slot returns a " +
             "value; returning a resource would make the slot's type depend on the implementation.");
@@ -1076,56 +1078,63 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
     /// *subclass's* module, and a name is qualified or not according to where it is
     /// written, not according to whose model it is about.
     /// </param>
-    private (string Pre, string Post) Contract(
-        IrClass c, IrMethod v, string model, out bool moves, IrClass? module = null)
+    private MethodPlan SlotPlan(
+        IrClass c, IrMethod v, string binder, string valueType,
+        Func<string, string, string> owns, IrClass? module = null)
     {
-        moves = !v.IsReadOnly;
         var type = module?.BaseType is { } inherited && inherited.Name == c.Name
             ? inherited : IrHierarchy.Self(c);
-        var here = (module ?? c).Name;
-        var pre = new SpecScope { DefiningClass = here };
-        pre.Bind(Names.This, new Term($"(reveal {model})", TermKind.Math, type));
-
-        var post = new SpecScope
+        var modelType = module is null
+            ? TypeBinders.Of(c).App(Names.ClassModel(c.Name))
+            : ParentType(module, Names.ClassModel(c.Name));
+        var signature = v with
         {
-            Pre = pre,
-            DefiningClass = here,
-            ResultTerm = Ret,
-            ResultKind = MethodPlan.KindOf(v.ReturnType),
+            TypeParameters = [],
+            DefaultedTypeParameters = [],
+            DeclaringClass = c.Name,
+            Overrides = null,
+            Body = null,
+            Parameters = [.. v.Parameters.Select(p => p.Name == Names.This ? p with { Type = type } : p)],
         };
-        post.Bind(Names.This, moves
-            ? new Term(PostModel, TermKind.Math, type)
-            : new Term($"(reveal {model})", TermKind.Math, type));
-
-        // R9.7a. A virtual method's parameters are in scope in its contract, under the
-        // same names the wrappers bind them by. Only `@this` used to be bound here, so a
-        // contract mentioning a parameter was rejected as PALCS0300 -- while CheckVirtual
-        // *admitted* the parameter and all three wrappers dutifully emitted a binder for
-        // it. The feature was half-present: a virtual method could take an argument it
-        // was forbidden to say anything about, which is no use at all.
-        // R9.9 makes this the simple case: a slot's parameters are machine ints and bools
-        // passed by value, so there is no cell to read through and nothing changes across
-        // the call. One term serves both scopes.
-        foreach (var p in Value(v))
-        {
-            var term = new Term(Names.Local(p.Name), MethodPlan.KindOf(p.Type), p.Type);
-            pre.Bind(p.Name, term);
-            post.Bind(p.Name, term);
-        }
-
-        var requires = SpecEmitter.Conjunction(v.Requires.Select(r => spec.AsProp(spec.Emit(r, pre))));
-        var ensures = SpecEmitter.Conjunction(
-            v.Ensures.Concat(v.Preserves).Select(e => spec.AsProp(spec.Emit(e, post))));
-        var req = v.Requires.Length == 0 ? "" : requires;
-        var ens = v.Ensures.Length + v.Preserves.Length == 0 ? "" : ensures;
-        // R4.8, unchanged: a Pulse `ensures` is checked without the `requires` in scope,
-        // so the precondition is restated as a hypothesis. A vtable slot is a method type
-        // and gets the same treatment — otherwise the slot and the implementation that
-        // fills it would state the same C# contract two different ways.
-        return (req, MethodPlan.UnderPrecondition([req], [ens]).Single());
+        return new MethodPlan(signature, spec, diagnostics,
+            receiverContract: new MethodPlan.ReceiverContract(
+                binder, valueType, modelType, type, Model, Perm, (module ?? c).Name, owns));
     }
 
-    private static string Pure(string clause) => clause.Length == 0 ? "" : $" ** pure ({clause})";
+    private static string GhostArguments(MethodPlan plan, string model = Model) =>
+        string.Concat(plan.Binders.Where(b => b.StartsWith("(#", StringComparison.Ordinal))
+            .Select(CodeEmitter.BinderName)
+            .Select(name => " #" + (name == Model ? model : name)));
+
+    internal static string InvokeName(IrClass c, IrMethod v) => Names.Dispatch(c.Name, Member(v)) + "_invoke";
+
+    private static string OutcomePost(MethodPlan plan) => plan.Raises is null
+        ? $"fun {Ret} -> {plan.Ensures}"
+        : $"fun call_outcome -> {Effects}.exit_post (fun {Ret} -> {plan.Ensures}) {plan.Raises} call_outcome";
+
+    private void EmitInvoke(Parts parts, IrClass c, IrMethod v)
+    {
+        var tb = TypeBinders.Of(c);
+        var plan = SlotPlan(c, v, "x", "qp.impl", (p, m) => $"qp.inv x {p} {m}");
+        var args = string.Concat(Value(v).Select(p => " " + Names.Local(p.Name)));
+        parts.Private($"let {InvokeName(c, v)}{tb.Explicit} (qp: {tb.App(Names.ClassVtbl(c.Name))})" +
+            $" {string.Join(" ", plan.Binders)}\n" +
+            $"  : stt ({Effects}.outcome exn ({Types.Render(v.ReturnType)}))" +
+            $" ({plan.Requires}) ({OutcomePost(plan)}) =\n" +
+            $"  qp.{Names.VtblSlot(Member(v))} x{args}{GhostArguments(plan)}");
+    }
+
+    private static string CallAndRestore(string call, string cleanup, bool returnsValue, bool raises)
+    {
+        if (!raises) return (returnsValue ? $"  let v = {call};\n" : $"  {call};\n") +
+            cleanup + (returnsValue ? "  v\n" : "");
+        var nested = string.Concat(cleanup.Split('\n').Where(line => line.Length > 0)
+            .Select(line => "    " + line + "\n"));
+        return $"  let outcome = {call};\n  match outcome {{\n" +
+            $"    {Effects}.Normal v -> {{\n{nested}" +
+            (returnsValue ? "      v\n" : "") + "    }\n" +
+            $"    {Effects}.Raised e -> {{\n{nested}      raise e\n    }}\n  }}\n";
+    }
 
     private static string ParentType(IrClass c, string head)
     {

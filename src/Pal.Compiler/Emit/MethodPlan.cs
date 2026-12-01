@@ -13,6 +13,11 @@ namespace Pal.Compiler.Emit;
 /// </summary>
 public sealed class MethodPlan
 {
+    public sealed record ReceiverContract(
+        string Binder, string ValueType, string ModelType, IrClassType ModelView,
+        string PreModel, string Permission, string DefiningClass,
+        Func<string, string, string> Owns);
+
     /// <summary>
     /// R4.9c and R4.12b. Whether an object parameter's invariant moves into the callee.
     /// Both halves of the rule are here rather than at the two places that need them,
@@ -112,7 +117,8 @@ public sealed class MethodPlan
         ImmutableArray<IrClassType> heaps = default, ImmutableArray<RegionUse> held = default,
         ImmutableArray<IrFieldDecl> openFields = default, ImmutableArray<IrFieldDecl> resultOwned = default,
         bool heapsKept = false, IReadOnlyDictionary<string, IrMethod>? methods = null,
-        OwnerBorrow? ownerBorrow = null, IrHierarchy? hierarchy = null)
+        OwnerBorrow? ownerBorrow = null, IrHierarchy? hierarchy = null,
+        ReceiverContract? receiverContract = null)
     {
         _spec = spec;
         Held = held.IsDefault ? [] : held;
@@ -162,7 +168,7 @@ public sealed class MethodPlan
         var postExistentials = ImmutableArray.CreateBuilder<string>();
         var prologue = ImmutableArray.CreateBuilder<(string Cell, string Source)>();
 
-        var pre = new SpecScope();
+        var pre = new SpecScope { DefiningClass = receiverContract?.DefiningClass };
 
         // R4.12/R9.15. A method that returns an object returns a *reference*, and a
         // reference is not something a specification can say anything about: what the
@@ -182,6 +188,7 @@ public sealed class MethodPlan
         var post = new SpecScope
         {
             Pre = pre,
+            DefiningClass = receiverContract?.DefiningClass,
             ResultTerm = returnsObject || returnsArray ? resultModel : Names.Result,
             ResultKind = returnsObject ? TermKind.Math : KindOf(method.ReturnType),
             ResultType = returnsObject ? null : method.ReturnType,
@@ -190,7 +197,8 @@ public sealed class MethodPlan
 
         foreach (var p in method.Parameters)
         {
-            var name = Names.Local(p.Name);
+            var receiver = p.Name == Names.This ? receiverContract : null;
+            var name = receiver?.Binder ?? Names.Local(p.Name);
 
             if (p.IsGhost)
             {
@@ -271,6 +279,8 @@ public sealed class MethodPlan
                     if (p.Fraction is null)
                     {
                         postResources.Add($"A.pts_to {name} {postValue}");
+                        if (receiverContract is not null || method.IsAbstract || method.Overrides is not null)
+                            postResources.Add($"pure (Seq.length {postValue} == Seq.length (reveal {preValue}))");
                         postExistentials.Add(postValue);
                         post.Bind(p.Name, new Term(postValue, TermKind.Seq, p.Type));
                     }
@@ -492,7 +502,7 @@ public sealed class MethodPlan
                         break;
                     }
 
-                    var preModel = "pre_" + p.Name;
+                    var preModel = receiver?.PreModel ?? "pre_" + p.Name;
                     var postModel = "post_" + p.Name;
 
                     // R9.7/R9.14. An `override`'s receiver is owned through
@@ -503,21 +513,21 @@ public sealed class MethodPlan
                     // same shape `inv x #p m`, which is why one substitution suffices and
                     // no other rule below changes.
                     var view = p.Name == Names.This && method.Overrides is { } b ? b : klass.Name;
-                    var seen = view == klass.Name ? klass
+                    var seen = receiver?.ModelView ?? (view == klass.Name ? klass
                         : hierarchy?.View(klass, view)
                           ?? (diagnostics.HasErrors ? new IrClassType(view)
-                              : throw new InvalidOperationException($"Missing ancestry from {klass} to {view}"));
+                              : throw new InvalidOperationException($"Missing ancestry from {klass} to {view}")));
                     // R15.3. The receiver's model type is the class's model applied to
                     // the arguments the receiver's *type* carries; for a method of
                     // `Node<T>` they are the method's own type binders (R15.1).
-                    var modelType = Types.Applied(
+                    var modelType = receiver?.ModelType ?? Types.Applied(
                         $"{Names.ClassModule(view)}.{Names.ClassModel(view)}",
                         seen.TypeArguments);
                     var inv = view == klass.Name
                         ? $"{Names.ClassModule(klass.Name)}.{Names.ClassInv(klass.Name)}"
                         : $"{Names.ClassModule(klass.Name)}.{Names.ClassAsBase(klass.Name, view)}";
 
-                    binders.Add($"({name}: {Types.Render(p.Type)})");
+                    binders.Add($"({name}: {receiver?.ValueType ?? Types.Render(p.Type)})");
                     ghostBinders.Add($"(#{preModel}: erased ({modelType}))");
 
                     // R4.9a: `[Frac("p")]` weakens an object parameter to an observation.
@@ -529,7 +539,7 @@ public sealed class MethodPlan
                     // without it no fractional owner could read its own parts.
                     var fraction = p.Fraction;
                     if (fraction is null && p.Name == Names.This && !mutatedObjects.Contains(p.Name))
-                        fraction = Names.Permission(p.Name);
+                        fraction = receiver?.Permission ?? Names.Permission(p.Name);
                     if (fraction is not null) ghostBinders.Add($"(#{fraction}: perm)");
                     var perm = fraction is null ? "" : $"#{fraction} ";
 
@@ -558,6 +568,7 @@ public sealed class MethodPlan
                     }
 
                     string Owned(string model) =>
+                        receiver is not null ? receiver.Owns(fraction ?? "1.0R", model) :
                         klass.Nullable
                             ? $"{Names.ClassModule(klass.Name)}.{Names.ClassInvOpt(klass.Name)} " +
                               $"{name} {(fraction ?? "1.0R")} {model}"
