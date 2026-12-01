@@ -716,7 +716,7 @@ public sealed class CodeEmitter(
         // every `new C(…)` is untouched, and allocates the generated leaf. The two are
         // reconciled once, here, by the ordinary upcast (R9.15) -- the same step the reader
         // would get from `C c = new C__impl(…)` written out.
-        var allocated = method.ConstructsLeaf is { } leafName ? new IrClassType(leafName) : built;
+        var allocated = method.ConstructsLeaf is { } leafName ? built with { Name = leafName } : built;
         Construct(method, built, allocated);
     }
 
@@ -850,7 +850,7 @@ public sealed class CodeEmitter(
             // R9.16. The conversion keeps the index, and a *returned* reference wants the
             // plain invariant -- which is what this constructor's own postcondition, and
             // every `new C(…)` in the program, is written against.
-            if (UpcastChain(alloc.Name, Names.Result, null, null, built, Names.This, up)
+            if (UpcastChain(built with { Name = alloc.Name }, Names.Result, null, null, built, Names.This, up)
                 is { Index: not null } ix)
                 Line($"{Names.ClassModule(built.Name)}.{Names.ClassForgetImpl(built.Name)} " +
                      $"{up} {ix.Index};");
@@ -2023,7 +2023,7 @@ public sealed class CodeEmitter(
         else if (operand is IrCall { Kind: CalleeKind.Method } call) { impl = Fresh(); Call(call, impl); }
         else { impl = Fresh(); Line($"let {impl} = {Expr(operand)};"); }
 
-        return UpcastChain(derived!, impl, from, held, target, name, binder);
+        return UpcastChain((IrClassType)operand.Type!, impl, from, held, target, name, binder);
     }
 
     /// <summary>
@@ -2032,21 +2032,24 @@ public sealed class CodeEmitter(
     /// walks the very same chain.
     /// </summary>
     private Slot? UpcastChain(
-        string derived, string impl, string? from, string? held,
+        IrClassType derived, string impl, string? from, string? held,
         IrClassType target, string name, string binder)
     {
-        if (Ancestors(derived, target.Name) is not { } chain) return null;
+        if (Ancestors(derived.Name, target.Name) is not { } chain) return null;
+        var hierarchy = new IrHierarchy(classes?.Values ?? []);
         Slot? slot = null;
         var current = derived;
         for (var i = 0; i < chain.Length; i++)
         {
             var last = i == chain.Length - 1;
             var step = last ? binder : Fresh();
-            slot = UpcastStep(current, impl, from, new IrClassType(chain[i]), last ? name : step, step, held);
+            var parent = hierarchy.Parent(current)
+                ?? throw new InvalidOperationException($"Missing parent for {current}");
+            slot = UpcastStep(current.Name, impl, from, parent, last ? name : step, step, held);
             impl = step;
             from = slot.Index;
             held = slot.PreModel;
-            current = chain[i];
+            current = parent;
         }
         return slot;
     }
@@ -2110,7 +2113,7 @@ public sealed class CodeEmitter(
         // is what a later caller's implicit is instantiated with; binding it here is what
         // keeps the base's own vocabulary applicable to it afterwards.
         var basis = FreshValue(target.Name);
-        Line($"let {basis} : erased ({Names.ClassModule(target.Name)}.{Names.ClassModel(target.Name)}) = " +
+        Line($"let {basis} : erased ({Types.Applied($"{Names.ClassModule(target.Name)}.{Names.ClassModel(target.Name)}", target.TypeArguments)}) = " +
              $"hide ({mod}.{Names.ClassForget(derived)} {own});");
         Line($"fold ({mod}.{Names.ClassAsBase(derived, target.Name)} {impl} (reveal {basis}));");
         Line($"let {binder} = {Names.VtblModule(derived)}." +
@@ -2144,7 +2147,7 @@ public sealed class CodeEmitter(
         if (held is null) return null;
         var basis = FreshValue(target.Name);
         var forgotten = $"({mod}.{Names.ClassForget(derived)} (reveal {held}))";
-        Line($"let {basis} : erased ({Names.ClassModule(target.Name)}.{Names.ClassModel(target.Name)}) = " +
+        Line($"let {basis} : erased ({Types.Applied($"{Names.ClassModule(target.Name)}.{Names.ClassModel(target.Name)}", target.TypeArguments)}) = " +
              $"hide {forgotten};");
         Line($"rewrite each {forgotten} as (reveal {basis});");
         return basis;
@@ -2901,9 +2904,10 @@ public sealed class CodeEmitter(
             // satisfy the base's postcondition: the base's model of the post-state *is*
             // the forgetting of this class's model of it.
             var post = Fresh();
-            Line($"let {post} = {witness};");
-            Line($"fold {Inv(klass)} {obj.Binder} {obj.PermArg}{post};");
-            CloseView(obj, $"({Names.ClassModule(klass.Name)}.{Names.ClassForget(klass.Name)} {post})");
+            var modelType = TypeSubstitution.Apply(decl.ModelType, TypeSubstitution.Bind(decl, klass));
+            Line($"let {post} : erased ({Types.Render(modelType)}) = hide ({witness});");
+            Line($"fold {Inv(klass)} {obj.Binder} {obj.PermArg}(reveal {post});");
+            CloseView(obj, $"({Names.ClassModule(klass.Name)}.{Names.ClassForget(klass.Name)} (reveal {post}))");
         }
     }
 

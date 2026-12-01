@@ -13387,10 +13387,10 @@ comparisons are not a proof of otherwise uncovered dynamic dispatch.
 
 ## 40. Generic resource-aware dispatch: checked foundations
 
-**Status:** standalone Pulse encodings, not yet compiler-supported generic
-hierarchies. These rules pin milestone M0 of `doc/generic-dispatch-plan.md`.
-The existing generic-hierarchy and resource-slot refusals remain in force until
-the corresponding translation and C# regressions are implemented.
+**Status:** standalone resource-aware Pulse encodings (M0), plus generic
+value-slot hierarchy emission (M1) described in R40.7-R40.8. Resource-bearing
+virtual parameters/results and exception-aware slots are not yet enabled.
+See `doc/generic-dispatch-plan.md` for the remaining milestones.
 
 ### R40.1. Parameterized contracts and representation hiding
 
@@ -13515,9 +13515,8 @@ Run `make -s -j4 -C test/pulse_facts all`. The six new studies use expected
 failure codes `19` (unproved logical contract/equality) and `228` (Pulse resource
 proof failure), rather than accepting arbitrary parser or type errors as
 negative successes. No new admissions, assumed contracts, SMT-skipping options,
-or dynamic-reference injectivity assumptions are introduced. Compiler-generated
-hierarchies, generic evidence substitution, open-class self calls, and
-separate-unit regressions remain gates for later milestones.
+or dynamic-reference injectivity assumptions are introduced. Compiler-generated resource slots and inherited open-class self calls remain
+gates for later milestones; R40.8 covers the generated value-slot regressions.
 
 ### R40.7. Instantiated ancestry and simultaneous substitution
 
@@ -13540,5 +13539,48 @@ These metadata and receiver-planning rules are implemented and covered by
 `make -s -C test hierarchy-ir`. Unit manifests retain source identities and
 hashes; `UnitGraph` reconstructs this IR by lowering referenced sources, rather
 than serializing a second, potentially divergent hierarchy representation.
-Generic hierarchy emission remains refused until the vtable/cast and generated
-C# proof gates are complete.
+Generic hierarchy emission uses the rules below. Resource shapes still outside
+the slot ABI remain refused.
+
+### R40.8. Generic value slots, open-class splitting, and separate clients
+
+The existing hierarchy emitter parameterizes the model, vtable, object record,
+reference type, invariants, projections, and cast lemmas using the class's
+`TypeBinders`, including its equality dictionaries. Type constructors take
+explicit type arguments; proof helpers infer them from typed values. Dispatch
+wrappers take explicit class arguments before the receiver, matching ordinary
+generic calls. Existential object-witness assertions name their type arguments
+explicitly, including parameters absent from the model's underlying type.
+
+Inherited signatures and pure clauses are instantiated structurally in the IR.
+A generic equality remains equality of values when instantiated at a machine
+integer, rather than silently changing the slot's postcondition to equality of
+numeric projections. Generic arguments to specification operations retain their
+program representation. Each hierarchy edge presents the child's checked slots
+at the instantiated parent model. Upcast chains carry the constructed type at
+every edge, including the types of their erased model binders.
+
+An open class's generated implementation leaf retains its receiver arguments,
+and its constructor allocates that instantiated leaf before upcasting to the
+declared result. Closing an override stores its model witness in an **erased**
+binder: the public model may be a generic value obtained from ghost array
+contents, not an executable value that can be materialized.
+
+A referenced source-declared abstract class with an abstract hierarchy IR
+declaration may acquire new subclasses in a later unit. R36.7's refusal remains
+for referenced concrete/exact representations; an abstract half synthesized
+from a concrete source class does not qualify for this exception. No already
+verified base client is specialized or re-emitted for the new leaf.
+
+`test/generic_hierarchy` checks direct, renamed/reordered, closed-generic, and
+intermediate-base implementations, a shared client, multi-edge upcasts, and a
+generic open class's constructor and virtual methods. Its controls freshly
+check an override, then reject returning the new value instead of the promised
+old value, a false client assertion, and a stronger override precondition.
+`test/generic_hierarchy_client` adds an array-backed implementation in a separate
+unit and calls the existing generic client. These are value slots with private
+resource-bearing representations, not yet resource-bearing slot signatures.
+Higher-rank method-generic virtual slots remain refused with `PALCS0545`.
+Inheriting bodies from a generic concrete base remains refused with `PALCS0581`
+until M3 supplies body substitution and virtual self-call checking. This does
+not prevent constructing a generic open class's own generated leaf.

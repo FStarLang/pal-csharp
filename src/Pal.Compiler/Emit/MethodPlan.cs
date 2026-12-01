@@ -505,7 +505,8 @@ public sealed class MethodPlan
                     var view = p.Name == Names.This && method.Overrides is { } b ? b : klass.Name;
                     var seen = view == klass.Name ? klass
                         : hierarchy?.View(klass, view)
-                          ?? throw new InvalidOperationException($"Missing ancestry from {klass} to {view}");
+                          ?? (diagnostics.HasErrors ? new IrClassType(view)
+                              : throw new InvalidOperationException($"Missing ancestry from {klass} to {view}"));
                     // R15.3. The receiver's model type is the class's model applied to
                     // the arguments the receiver's *type* carries; for a method of
                     // `Node<T>` they are the method's own type binders (R15.1).

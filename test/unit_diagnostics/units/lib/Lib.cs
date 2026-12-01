@@ -16,6 +16,12 @@ public abstract class Shape
     public SpecInt TheArea => Area;
 }
 
+public class ConcreteModel
+{
+    [Model]
+    protected SpecInt Value => 0;
+}
+
 public static class Util
 {
     [Ensures("Result == x")]

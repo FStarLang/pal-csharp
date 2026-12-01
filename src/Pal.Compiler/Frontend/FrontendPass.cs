@@ -24,7 +24,7 @@ public static partial class FrontendPass
         context = context.IsDefault ? [] : context;
         var known = WellKnown.For(compilation);
         known.ReferencedExceptions.UnionWith(context.OfType<IrException>().Select(e => e.Name));
-        CheckUnit(compilation, known, diagnostics);
+        CheckUnit(compilation, known, diagnostics, context);
         ValidateSpecTypes(compilation, known, diagnostics);
         GhostStorage.Validate(compilation, known, diagnostics);
         var candidates = Collect(compilation, known, diagnostics);
@@ -153,7 +153,8 @@ public static partial class FrontendPass
     /// a member they bind to something else (R36.6), or be translated under a different
     /// <c>[TranslateAnnotatedOnly]</c> than they were (R36.5).
     /// </summary>
-    private static void CheckUnit(CSharpCompilation compilation, WellKnown known, DiagnosticBag diagnostics)
+    private static void CheckUnit(CSharpCompilation compilation, WellKnown known, DiagnosticBag diagnostics,
+        ImmutableArray<IrDecl> context)
     {
         var referenced = Units.WithReferences(compilation).Where(c => c != compilation).ToList();
         if (referenced.Count == 0) return;
@@ -198,6 +199,8 @@ public static partial class FrontendPass
                 for (var b = type.BaseType; b is not null; b = b.BaseType)
                 {
                     if (!compilation.IsReferenced(b.OriginalDefinition)) continue;
+                    if (b.IsAbstract && context.OfType<IrClass>().Any(c => c.Name == b.Name && c.IsAbstract))
+                        continue;
                     diagnostics.Error("PALCS0759", Locations.From(decl.Identifier),
                         $"`{type.Name}` derives from `{b.Name}`, which is declared in a referenced unit. That " +
                         "unit was translated without this class: what it concluded from the subclasses " +
@@ -325,7 +328,10 @@ public static partial class FrontendPass
         // `Quadrilateral`, which declares no `GetArea` of its own. So the contract is
         // looked up by walking, and the two questions — whose model, and whose contract —
         // are answered separately, which is what they always were.
-        var bases = declarations.OfType<IrClass>().Concat(context.OfType<IrClass>())
+        var classes = declarations.OfType<IrClass>().Concat(context.OfType<IrClass>())
+            .GroupBy(c => c.Name).ToDictionary(g => g.Key, g => g.First());
+        var hierarchy = new IrHierarchy(classes.Values);
+        var bases = classes.Values
             .Where(c => c.BaseClass is not null)
             .GroupBy(c => c.Name)
             .ToDictionary(g => g.Key, g => g.First().BaseClass!);
@@ -342,6 +348,10 @@ public static partial class FrontendPass
                     break;
                 }
             if (found is not { } v) continue;
+            if (classes.TryGetValue(o.DeclaringClass, out var owner) &&
+                classes.TryGetValue(v.DeclaringClass!, out var declaring) &&
+                hierarchy.View(IrHierarchy.Self(owner), declaring.Name) is { } instance)
+                v = new ContractSubstitution(TypeSubstitution.Bind(declaring, instance)).Signature(v);
 
             if (o.Requires.Length + o.Ensures.Length + o.Preserves.Length > 0)
             {
@@ -2698,16 +2708,12 @@ public static partial class FrontendPass
     {
         var loc = Locations.From(symbol.Locations.FirstOrDefault() ?? Location.None);
 
-        // A generic base is refused at the derived class as well as at the base, so that
-        // no hierarchy anywhere contains a parameterised class.
-        if (symbol.BaseType is { SpecialType: not SpecialType.System_Object } derivedBase &&
-            derivedBase.TypeParameters.Length > 0)
+        if (symbol.BaseType is { IsAbstract: false, TypeParameters.Length: > 0 } concreteBase)
         {
             diagnostics.Error("PALCS0581", loc,
-                $"`{symbol.Name}` derives from the generic class `{derivedBase.Name}`. " +
-                "pal-csharp translates a generic class that stands alone (doc/translation.md " +
-                "R15.1): the vtable and the cast lemmas of a parameterised hierarchy have not " +
-                "been designed. Write the base at a concrete element type.");
+                $"`{symbol.Name}` inherits from generic concrete class `{concreteBase.Name}`. " +
+                "Inherited generic bodies and their virtual self-calls are not yet translated. " +
+                "Use an abstract contract base with explicit implementations (doc/translation.md R40.8).");
             return true;
         }
 
@@ -2741,22 +2747,6 @@ public static partial class FrontendPass
                 "and stored inline, and its representation record has not been designed with " +
                 "a type parameter. Write the struct at the element type you need, or make it " +
                 "a class.");
-            return true;
-        }
-
-        // R15.1. A parameterised hierarchy would need a parameterised vtable, and the
-        // cast lemmas that relate a derived record to its base would have to be
-        // parameterised alongside it. Neither is designed, so M9 refuses the case rather
-        // than emitting a vtable whose type arguments do not line up.
-        if (symbol.IsAbstract ||
-            symbol.BaseType is { SpecialType: not SpecialType.System_Object })
-        {
-            diagnostics.Error("PALCS0581", loc,
-                $"`{symbol.Name}` is a generic class that participates in a hierarchy. " +
-                "pal-csharp translates a generic class that stands alone (doc/translation.md " +
-                "R15.1): the vtable and the cast lemmas of a parameterised hierarchy have not " +
-                "been designed. Make the class sealed and standalone, or write it at a " +
-                "concrete element type.");
             return true;
         }
 

@@ -1,9 +1,10 @@
 # Plan: generic substitutable dispatch, then SortedSet
 
-Status: M0's standalone Pulse foundations are checked and documented in
-`doc/translation.md` section 40. Compiler implementation (M1-M4) and SortedSet
-migration (M5-M6) remain pending; these foundations do not remove current caller
-restrictions.
+Status: M0's standalone foundations and M1's generic value-slot hierarchy
+translation are implemented, with the checked scope recorded below and in
+`doc/translation.md` section 40. Resource slots (M2), inherited-body/self-call
+semantics (M3), borrowed/interface integration (M4), and SortedSet migration
+(M5-M6) remain pending. SortedSet's caller restrictions are not yet removed.
 
 ## Goal and scope
 
@@ -145,6 +146,18 @@ blocked rather than emitting an approximation.
 ### M1. Generic hierarchy identities, contracts, and value slots
 
 Depends on M0's generic encoding.
+
+Implemented: instantiated ancestry and structural contract substitution; generic
+models, object packages, value slots, equality evidence, and casts; generic
+open-class splitting/construction; and later-unit extension of source-declared
+abstract bases. `test/generic_hierarchy` covers direct, reordered, renamed,
+closed, and intermediate bases plus false-claim controls.
+`test/generic_hierarchy_client` adds an array-backed leaf in a separate unit and
+uses the original generic client without changing that client's proof.
+`test/_hierarchy_ir` checks nested substitutions and instantiated receiver models.
+Inherited bodies from generic concrete bases remain explicitly refused until
+M3; resource signatures and higher-rank method-generic virtual slots are not
+silently treated as value slots.
 
 - Represent instantiated base types and substitutions in the IR and unit
   manifests. Support renamed/reordered type parameters and a concrete subclass

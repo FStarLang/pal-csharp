@@ -656,7 +656,7 @@ public sealed class PulseEmitter(DiagnosticBag diagnostics)
                 var overrides = all.OfType<IrMethod>()
                     .Where(m => m.DeclaringClass == leaf.Name && m.Overrides is not null)
                     .ToImmutableArray();
-                var vtbl = _hierarchy.EmitVtbl(leaf, super, Visible(super), overrides);
+                var vtbl = _hierarchy.EmitVtbl(leaf, super, Inherited(leaf, super), overrides);
                 modules.Add(new EmittedModule(Names.VtblModule(leaf.Name), vtbl.Impl)
                 {
                     Interface = vtbl.Iface,
@@ -682,7 +682,7 @@ public sealed class PulseEmitter(DiagnosticBag diagnostics)
     {
         var parent = c.BaseClass is { } b && _classes.TryGetValue(b, out var super) ? super : null;
         var (iface, impl) = _hierarchy.EmitAbstract(
-            c, parent, parent is null ? [] : Visible(parent), [.. _virtuals[c.Name]]);
+            c, parent, parent is null ? [] : Inherited(c, parent), [.. _virtuals[c.Name]]);
         return new EmittedModule(Names.ClassModule(c.Name), impl) { Interface = iface };
     }
 
@@ -695,9 +695,15 @@ public sealed class PulseEmitter(DiagnosticBag diagnostics)
     private ImmutableArray<IrMethod> Visible(IrClass c)
     {
         var result = ImmutableArray.CreateBuilder<IrMethod>();
-        if (c.BaseClass is { } b && _classes.TryGetValue(b, out var super)) result.AddRange(Visible(super));
+        if (c.BaseClass is { } b && _classes.TryGetValue(b, out var super)) result.AddRange(Inherited(c, super));
         result.AddRange(_virtuals[c.Name].Where(HierarchyEmitter.Admissible));
         return result.ToImmutable();
+    }
+
+    private ImmutableArray<IrMethod> Inherited(IrClass child, IrClass parent)
+    {
+        var substitution = new ContractSubstitution(TypeSubstitution.Bind(parent, child.BaseType!));
+        return [.. Visible(parent).Select(substitution.Signature)];
     }
 
     // =======================================================================

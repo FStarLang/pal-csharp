@@ -366,6 +366,8 @@ public sealed record IrUnary(IrLoc Loc, UnOp Op, IrExpr Operand) : IrExpr(Loc);
 
 public sealed record IrBinary(IrLoc Loc, BinOp Op, IrExpr Left, IrExpr Right) : IrExpr(Loc)
 {
+    /// <summary>Equality inherited at a generic value type remains value equality after instantiation.</summary>
+    public bool ValueEquality { get; init; }
     /// <summary>R22.14. The operation wraps rather than carrying a no-overflow obligation.</summary>
     public bool Wraps { get; init; }
 }

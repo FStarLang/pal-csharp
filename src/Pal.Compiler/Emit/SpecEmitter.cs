@@ -694,7 +694,8 @@ public sealed class SpecEmitter(DiagnosticBag diagnostics)
         var right = Emit(b.Right, scope);
         // R10.2b, at an equality. C# lets a `C` be compared with a `C?`, and R10.2 makes
         // the two one type, so the comparison needs no widening.
-        var comparable = left.Kind is TermKind.Seq or TermKind.Bool or TermKind.Prop or TermKind.Other;
+        var comparable = b.ValueEquality ||
+            left.Kind is TermKind.Seq or TermKind.Bool or TermKind.Prop or TermKind.Other;
         // R22.23. Two sequences are equal when they agree pointwise, and `Seq.equal` is
         // the form of that the solver can prove; `lemma_eq_elim`'s pattern turns it back
         // into `==` wherever it is assumed.
