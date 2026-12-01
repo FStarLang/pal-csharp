@@ -23,7 +23,37 @@ all: $(CACHE_DIR)/PulseFacts.fst.checked $(CACHE_DIR)/StructFacts.fst.checked \
      $(CACHE_DIR)/TreeCursorFacts.fst.checked $(CACHE_DIR)/NullFacts.fst.checked \
      $(CACHE_DIR)/SliceFacts.fst.checked $(CACHE_DIR)/ExceptionFacts.fst.checked \
      $(CACHE_DIR)/InterfaceCastFacts.fst.checked $(CACHE_DIR)/InterfaceViewFacts.fst.checked \
-     $(CACHE_DIR)/ComparerFacts.fst.checked
+     $(CACHE_DIR)/ComparerFacts.fst.checked \
+     $(CACHE_DIR)/GenericDispatchFacts.fst.checked \
+     $(CACHE_DIR)/GenericBorrowedDispatchFacts.fst.checked \
+     $(CACHE_DIR)/GenericRecursiveDispatchFacts.fst.checked \
+     $(CACHE_DIR)/GenericExceptionDispatchFacts.fst.checked \
+     $(CACHE_DIR)/GenericIteratorDispatchFacts.fst.checked \
+     $(CACHE_DIR)/DispatchDomainFacts.fst.checked
+
+$(CACHE_DIR)/GenericDispatchFacts.fst.checked: GenericDispatchFacts.fst
+	@mkdir -p $(CACHE_DIR)
+	$(FSTAR_EXE) $(FSTAR_OPTIONS) $(LIB_OPTIONS) GenericDispatchFacts.fst
+
+$(CACHE_DIR)/GenericBorrowedDispatchFacts.fst.checked: GenericBorrowedDispatchFacts.fst $(CACHE_DIR)/GenericDispatchFacts.fst.checked
+	@mkdir -p $(CACHE_DIR)
+	$(FSTAR_EXE) $(FSTAR_OPTIONS) $(LIB_OPTIONS) GenericBorrowedDispatchFacts.fst
+
+$(CACHE_DIR)/GenericRecursiveDispatchFacts.fst.checked: GenericRecursiveDispatchFacts.fst $(CACHE_DIR)/GenericBorrowedDispatchFacts.fst.checked $(CACHE_DIR)/GenericClassFacts.fst.checked
+	@mkdir -p $(CACHE_DIR)
+	$(FSTAR_EXE) $(FSTAR_OPTIONS) $(LIB_OPTIONS) GenericRecursiveDispatchFacts.fst
+
+$(CACHE_DIR)/GenericExceptionDispatchFacts.fst.checked: GenericExceptionDispatchFacts.fst
+	@mkdir -p $(CACHE_DIR)
+	$(FSTAR_EXE) $(FSTAR_OPTIONS) $(LIB_OPTIONS) GenericExceptionDispatchFacts.fst
+
+$(CACHE_DIR)/GenericIteratorDispatchFacts.fst.checked: GenericIteratorDispatchFacts.fst $(CACHE_DIR)/GenericBorrowedDispatchFacts.fst.checked
+	@mkdir -p $(CACHE_DIR)
+	$(FSTAR_EXE) $(FSTAR_OPTIONS) $(LIB_OPTIONS) GenericIteratorDispatchFacts.fst
+
+$(CACHE_DIR)/DispatchDomainFacts.fst.checked: DispatchDomainFacts.fst
+	@mkdir -p $(CACHE_DIR)
+	$(FSTAR_EXE) $(FSTAR_OPTIONS) $(LIB_OPTIONS) DispatchDomainFacts.fst
 
 $(CACHE_DIR)/ComparerFacts.fst.checked: ComparerFacts.fst ../../pulse/_cache/Pulse.Lib.CSharp.Order.fsti.checked
 	@mkdir -p $(CACHE_DIR)

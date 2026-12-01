@@ -1,7 +1,9 @@
 # Plan: generic substitutable dispatch, then SortedSet
 
-Status: proposed implementation plan; the milestones below are not implemented
-or verified by this document.
+Status: M0's standalone Pulse foundations are checked and documented in
+`doc/translation.md` section 40. Compiler implementation (M1-M4) and SortedSet
+migration (M5-M6) remain pending; these foundations do not remove current caller
+restrictions.
 
 ## Goal and scope
 
@@ -113,6 +115,15 @@ not the closed list of classes in the current compilation, determine casts.
 ## Milestones and dependencies
 
 ### M0. Pin the contract and encoding in standalone Pulse studies
+
+Implemented studies: `GenericDispatchFacts`, `GenericBorrowedDispatchFacts`,
+`GenericRecursiveDispatchFacts`, `GenericExceptionDispatchFacts`,
+`GenericIteratorDispatchFacts`, and `DispatchDomainFacts` under
+`test/pulse_facts`. They check common clients, ownership restoration, cache-write
+permissions, both exception exits, iterator release, and operation domains.
+Negative controls pin proof/resource errors for invalid ownership and invalid
+override installation. The existing runtime recovery assumption is reused, not
+extended. The full foundational suite passes with `make -s -j4 -C test/pulse_facts all`.
 
 Start from `test/pulse_facts/ShapeHierarchy.fst` and `DeepHierarchy.fst`.
 Write the translation rules and small checked studies before extending emission,

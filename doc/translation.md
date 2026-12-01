@@ -13384,3 +13384,137 @@ verification result. Every original proof obligation and its dependent closure
 must check. The baseline includes the base set's enumerator family, but no
 specialized TreeSubSet enumerator proof modules; executable view-enumerator
 comparisons are not a proof of otherwise uncovered dynamic dispatch.
+
+## 40. Generic resource-aware dispatch: checked foundations
+
+**Status:** standalone Pulse encodings, not yet compiler-supported generic
+hierarchies. These rules pin milestone M0 of `doc/generic-dispatch-plan.md`.
+The existing generic-hierarchy and resource-slot refusals remain in force until
+the corresponding translation and C# regressions are implemented.
+
+### R40.1. Parameterized contracts and representation hiding
+
+For generic parameters `A`, let `M A` be the public model. A descriptor contains
+an implementation type `I`, a predicate `owns : I -> perm -> M A -> slprop`,
+and operations universally quantified over the receiver and its initial model.
+Every implementation supplies the same slot contracts. Its private ownership
+predicate relates its representation to the public model; a client cannot
+inspect the representation to choose a stronger contract.
+
+`GenericDispatchFacts.fst` checks this with two type parameters, value reads and
+updates, a writable array argument, and an owned result. An array's resource is
+returned with its specified contents; allocating a result does not duplicate
+the receiver's resource. `copy_using_read` is a shared body calling a virtual
+slot while framing an array. `GenericRecursiveDispatchFacts.fst` implements the
+same contract using the existing inductive linked-node predicate, retaining tail
+ownership when the public head changes. This is not a new recursive-ownership
+axiom.
+
+### R40.2. Indexed witnesses survive dispatch and borrowing
+
+For an object descriptor `o` pairing a table with its implementation value,
+define:
+
+```text
+at(o, p, m)       = o.table.owns(o.value, p, m)
+indexed(x,o,p,m)  = pure(x == Dyn.mkdyn(o)) ** at(o,p,m)
+unindexed(x,p,m)  = exists o. indexed(x,o,p,m)
+```
+
+The descriptor index is erased, but must be retained when later ownership
+restoration depends on its identity. An unindexed call may open its existential,
+recover the runtime descriptor, invoke a slot, and repackage the postcondition.
+It cannot establish that its hidden witness equals an independently supplied
+descriptor merely from equal dynamic references: `Dyn.mkdyn` is not injective
+across arbitrary source types/universes.
+
+The studies reuse `Pulse.Lib.CSharp.Assumptions.recover` under its existing
+`x == Dyn.mkdyn(o)` hypothesis. They add no recovery axiom. Neither recovery nor
+a runtime cast manufactures ownership; the indexed predicate supplies it.
+
+`GenericBorrowedDispatchFacts.fst` verifies one indexed generic client for both
+an ordinary cell and a window backed by a differently shaped source cell and a
+private cache. After that same client returns, the retained index allows the
+borrower to restore the **updated** backing-owner resource and free the cache.
+The borrowed representation is not destroyed by a generic destructor.
+
+### R40.3. Physical permissions govern logically nonmutating slots
+
+A slot that may refresh a private cache requires full ownership in these
+studies, even when its public model is unchanged. The ordinary implementation
+may need less permission internally, but that does not justify a fractional
+public contract which another implementation cannot satisfy. The window's cache
+is either absent or consistent with the public value; updating the value
+invalidates the cache. A fractional cache-writing observation is rejected.
+
+This rule deliberately does not establish a general sharing/gathering rule for
+arbitrary writable views. Such a rule needs its own checked ownership
+decomposition and cannot be inferred from logical nonmutation.
+
+### R40.4. Native exception slots retain both exit resources
+
+An exception-aware slot uses Pulse's native exception marker:
+
+```text
+stt (native_outcome exn R) pre
+    (fun outcome -> exit_post normal_post exceptional_post outcome)
+```
+
+Both postconditions come from the common contract. When the dispatch wrapper
+must rebuild an indexed invariant before propagating an exception, it exposes
+the outcome as data, rebuilds ownership on each branch, returns the normal
+result, or re-raises the exception. `GenericExceptionDispatchFacts.fst` checks
+this for a generic update that can throw **after** mutation: both exits own the
+new value. A catch does not imply rollback, and a client claiming the old state
+is rejected.
+
+### R40.5. Resource-producing iterator slots
+
+`GenericIteratorDispatchFacts.fst` extends an abstract source table with an
+abstract cursor type and a cursor-state predicate. Starting an iterator
+transfers source ownership into that predicate. Moving preserves it; `Current`
+requires the valid-current state; release returns the source resource.
+The client uses neither concrete source nor cursor representations.
+
+The checked one-element iterator works with ordinary and cache-writing borrowed
+sources. Exhausted and never-advanced iterators both support release. Negative
+controls reject `Current` before a successful move and two cursors made from
+the same exclusive source resource. This is an ownership/slot ABI study, not a
+claim that the general C# enumerable interface or SortedSet enumerator has
+already been migrated.
+
+### R40.6. Operation domains belong to the common contract
+
+`DispatchDomainFacts.fst` gives the public model an optional interval. An absent
+interval admits all machine-integer values. The shared update contract has no
+extra receiver-specific precondition:
+
+```text
+pre:    owns(x, old)
+normal: owns(x, (value, old.bounds)) ** pure(accepts(old.bounds, value))
+error:  owns(x, old) **
+        pure(is_range_error(error) /\ not accepts(old.bounds, value))
+```
+
+An ordinary cell projects to the unbounded model. A bounded implementation
+checks the actual stored interval before updating; rejection leaves the cell
+unchanged. One abstract client proves normal update from the public domain
+condition; another catches an out-of-domain rejection and retains the old state.
+Slot installation rejects a stronger override precondition and a weaker normal
+guarantee.
+
+For SortedSet, the analogous domain must additionally retain the existing
+ordering, capacity, and exact-content facts. A normal-return precondition may
+exclude the actual range error, but cannot exclude otherwise valid calls simply
+to fit an implementation proof. These studies do not change SortedSet's public
+model or claim to resolve its version-collision limitations.
+
+### Checking and trust boundary
+
+Run `make -s -j4 -C test/pulse_facts all`. The six new studies use expected
+failure codes `19` (unproved logical contract/equality) and `228` (Pulse resource
+proof failure), rather than accepting arbitrary parser or type errors as
+negative successes. No new admissions, assumed contracts, SMT-skipping options,
+or dynamic-reference injectivity assumptions are introduced. Compiler-generated
+hierarchies, generic evidence substitution, open-class self calls, and
+separate-unit regressions remain gates for later milestones.
