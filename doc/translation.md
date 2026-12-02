@@ -4070,6 +4070,23 @@ with the clients `LendView`, `LendViewDispatch` and `LendViewDropped` in
 `test/borrowed_dispatch/Window.cs`, and the `Lends*` and `RestoresWithoutLends` cases in
 `test/diagnostics`.
 
+**R9.26 — One dispatch encoding for every hierarchy.** `Pulse.Lib.CSharp.Dispatch` gives
+the generic package `vt slots = { impl; inv; tbl : slots impl inv }` and the generic object
+`obj slots = { pkg : vt slots; rep : pkg.impl; sub : dyn }`. It also gives `root_inv_at`,
+the receiver predicate that ties an object to its `dyn`. A root `C` emits:
+
+- the slots record `class_C__slots impl inv`, which lists its virtual methods (`vfn_*`) and
+  its `vshare` and `vgather`;
+- the constructor `class_C__mk_slots`;
+- `class_C__vtbl = vt class_C__slots` and `class_C__obj = obj class_C__slots`.
+
+A leaf vtable or a derived package `P` emits three definitions. `P_inv` is an `unfold`
+invariant. `P_slots` is the root's slots, built with `mk_slots`. `P` is the package
+`{ impl; inv; tbl }`. A derived view retypes its representation with `coerce_eq ()`: the two
+package types differ only in implicit indices that the unifier does not unfold. The emitted
+code is unchanged, and the encoding gives later rules a single obj type to name at every
+level.
+
 ### 9.12 Status
 
 

@@ -196,6 +196,10 @@ public static class Names
     /// <summary>R9.9. The vtable type of an abstract class.</summary>
     public static string ClassVtbl(string name) => "class_" + name + "__vtbl";
 
+    /// <summary>R9.26. The record of an abstract class's slots, parameterized by the representation.</summary>
+    public static string ClassSlots(string name) => "class_" + name + "__slots";
+    public static string ClassMkSlots(string name) => "class_" + name + "__mk_slots";
+
     /// <summary>R9.9. A vtable slot for a virtual method.</summary>
     public static string VtblSlot(string method) => "vfn_" + method;
 

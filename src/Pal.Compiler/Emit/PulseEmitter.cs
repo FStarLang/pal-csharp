@@ -498,6 +498,8 @@ public sealed class PulseEmitter(DiagnosticBag diagnostics)
                     new Provenance(Names.ClassModel(ab.Name), decl.Loc),
                     new Provenance(Names.ClassVtbl(ab.Name), decl.Loc),
                     new Provenance(Names.ClassObj(ab.Name), decl.Loc),
+                    new Provenance(Names.ClassSlots(ab.Name), decl.Loc),
+                    new Provenance(Names.ClassMkSlots(ab.Name), decl.Loc),
                     new Provenance(Names.ClassType(ab.Name), decl.Loc),
                     new Provenance(Names.ClassAt(ab.Name), decl.Loc),
                     new Provenance(Names.ClassInv(ab.Name), decl.Loc),
@@ -534,6 +536,8 @@ public sealed class PulseEmitter(DiagnosticBag diagnostics)
                         new Provenance(Names.ClassForget(ab.Name), decl.Loc),
                         new Provenance(Names.ClassAsBase(ab.Name, sup), decl.Loc),
                         new Provenance(Names.ClassBasePkg(ab.Name, sup), decl.Loc),
+                        new Provenance(Names.ClassBasePkg(ab.Name, sup) + "_inv", decl.Loc),
+                        new Provenance(Names.ClassBasePkg(ab.Name, sup) + "_slots", decl.Loc),
                         new Provenance(Names.ClassView(ab.Name), decl.Loc),
                         new Provenance(Names.ClassPkgSlot(ab.Name, "share"), decl.Loc),
                         new Provenance(Names.ClassPkgSlot(ab.Name, "gather"), decl.Loc),
@@ -682,6 +686,8 @@ public sealed class PulseEmitter(DiagnosticBag diagnostics)
                     Origin =
                     [
                         new Provenance(Names.ClassVtblValue(leaf.Name), decl.Loc),
+                        new Provenance(Names.ClassVtblValue(leaf.Name) + "_inv", decl.Loc),
+                        new Provenance(Names.ClassVtblValue(leaf.Name) + "_slots", decl.Loc),
                         new Provenance(Names.ClassObjOf(leaf.Name), decl.Loc),
                         new Provenance(Names.UpcastToAt(leaf.Name, baseName), decl.Loc),
                         new Provenance(Names.DowncastFrom(leaf.Name, baseName), decl.Loc),

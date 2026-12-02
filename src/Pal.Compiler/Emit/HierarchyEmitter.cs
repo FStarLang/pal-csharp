@@ -139,34 +139,46 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
         // things a vtable must carry that no C# declaration mentions: the representation
         // type, and how a permission splits over it. A subclass builds one of these, so it
         // is shared — it is the class's dispatch interface, not its encoding.
-        var vtbl = new StringBuilder();
-        vtbl.AppendLine($"noeq type {Names.ClassVtbl(c.Name)}{tb.Explicit} = {{");
-        vtbl.AppendLine("  impl : Type0;");
-        vtbl.AppendLine();
-        vtbl.AppendLine($"  inv : impl -> perm -> {model} -> slprop;");
-        foreach (var v in slots)
-        {
-            vtbl.AppendLine();
-            vtbl.AppendLine($"  {Names.VtblSlot(Member(v))} : ({SlotType(c, v)});");
-        }
+        //
+        // R9.26. The slots are a record of their own, parameterized by `impl` and `inv`, and
+        // the vtable is `Dispatch.vt` of it: a slot can then name this hierarchy's object
+        // record, `Dispatch.obj` of the same record, which a slot returning the base type
+        // must (R9.26).
+        var fields = slots.Select(v => (Names.VtblSlot(Member(v)), $"({SlotType(c, v)})")).ToList();
         // R9.11. R3.10d emits share and gather per class because their proofs recurse into
         // the class's own fields. Behind a dyn there is no structure to recurse into, so
         // they become dispatched operations and the leaf supplies the bodies it already
         // has. They are `stt_ghost`, which is why aliasing a `Shape` stays free at runtime.
+        fields.Add(("vshare",
+            $"(x: impl -> #{Perm}: perm -> #{Model}: erased {model} ->\n" +
+            "            stt_ghost unit emp_inames\n" +
+            $"              (inv x {Perm} {Model})\n" +
+            $"              (fun _ -> inv x ({Perm} /. 2.0R) {Model} ** inv x ({Perm} /. 2.0R) {Model}))"));
+        fields.Add(("vgather",
+            $"(x: impl -> {Perm}: perm -> q: perm ->" +
+            $" #{Model}: erased {model} -> #{Names.Alt(Model)}: erased {model} ->\n" +
+            "             stt_ghost unit emp_inames\n" +
+            $"               (inv x {Perm} {Model} ** inv x q {Names.Alt(Model)})\n" +
+            $"               (fun _ -> inv x ({Perm} +. q) {Model} **" +
+            $" pure (reveal {Model} == reveal {Names.Alt(Model)})))"));
+        var implInv = $"(impl: Type0) (inv: impl -> perm -> {model} -> slprop)";
+        var vtbl = new StringBuilder();
+        vtbl.AppendLine($"noeq type {Names.ClassSlots(c.Name)}{tb.Explicit} {implInv} = {{");
+        vtbl.Append(string.Join(";\n\n", fields.Select(f => $"  {f.Item1} : {f.Item2}")));
         vtbl.AppendLine();
-        vtbl.AppendLine($"  vshare : (x: impl -> #{Perm}: perm -> #{Model}: erased {model} ->");
-        vtbl.AppendLine("            stt_ghost unit emp_inames");
-        vtbl.AppendLine($"              (inv x {Perm} {Model})");
-        vtbl.AppendLine($"              (fun _ -> inv x ({Perm} /. 2.0R) {Model} ** inv x ({Perm} /. 2.0R) {Model}));");
-        vtbl.AppendLine();
-        vtbl.AppendLine($"  vgather : (x: impl -> {Perm}: perm -> q: perm ->" +
-                      $" #{Model}: erased {model} -> #{Names.Alt(Model)}: erased {model} ->");
-        vtbl.AppendLine("             stt_ghost unit emp_inames");
-        vtbl.AppendLine($"               (inv x {Perm} {Model} ** inv x q {Names.Alt(Model)})");
-        vtbl.AppendLine($"               (fun _ -> inv x ({Perm} +. q) {Model} **" +
-                      $" pure (reveal {Model} == reveal {Names.Alt(Model)})));");
         vtbl.Append("}");
         parts.Shared(vtbl.ToString());
+        // R9.26. A record literal of a parameterized record elaborates its parameters as
+        // unknowns before it meets its expected type, and an implicit binder in a slot's
+        // lambda then has nothing to unify with. A subclass fills the table through this
+        // instead, which takes `impl` and `inv` first.
+        var mk = new StringBuilder();
+        mk.AppendLine($"let {Names.ClassMkSlots(c.Name)}{tb.Explicit} {implInv}");
+        foreach (var f in fields) mk.AppendLine($"  ({f.Item1}: {f.Item2})");
+        mk.AppendLine($"  : {tb.App(Names.ClassSlots(c.Name))} impl inv =");
+        mk.Append("  { " + string.Join("; ", fields.Select(f => $"{f.Item1} = {f.Item1}")) + " }");
+        parts.Shared(mk.ToString());
+        parts.Shared($"let {Names.ClassVtbl(c.Name)}{tb.Explicit} = {Dispatch}.vt ({tb.App(Names.ClassSlots(c.Name))})");
 
         var obj = tb.App(Names.ClassObj(c.Name));
         var at = Names.ClassAt(c.Name);
@@ -193,8 +205,7 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
         // descendant needs back is a vtable applied to a representation; recovering a bare
         // vtable would leave its `impl` only propositionally equal to `pkg.impl`. Nothing is
         // stored twice at runtime: `sub` and the object are the same reference.
-        parts.Shared($"noeq type {Names.ClassObj(c.Name)}{tb.Explicit} = {{ pkg: {tb.App(Names.ClassVtbl(c.Name))}; rep: pkg.impl;" +
-                     " sub: Dn.dyn }");
+        parts.Shared($"let {Names.ClassObj(c.Name)}{tb.Explicit} = {Dispatch}.obj ({tb.App(Names.ClassSlots(c.Name))})");
 
         // R9.18. The derived vtable: this class presented as its parent. It is what makes
         // the parent's `impl` this class's *reference* type rather than a leaf's
@@ -444,7 +455,7 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
             "{\n" +
             $"  unfold ({asBase} qp x {Perm} {Model});\n" +
             $"  with {own}. assert (qp.inv x {Perm} {own});\n" +
-            "  let f = qp.vshare;\n" +
+            "  let f = qp.tbl.vshare;\n" +
             $"  f x #{Perm} #{own};\n" +
             $"  fold ({asBase} qp x {half} {Model});\n" +
             $"  fold ({asBase} qp x {half} {Model});\n" +
@@ -462,33 +473,39 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
             $"  with {own}. assert (qp.inv x {Perm} {own});\n" +
             $"  unfold ({asBase} qp x q {alt});\n" +
             $"  with {own}2. assert (qp.inv x q {own}2);\n" +
-            "  let g = qp.vgather;\n" +
+            "  let g = qp.tbl.vgather;\n" +
             $"  g x {Perm} q #{own} #{own}2;\n" +
             $"  fold ({asBase} qp x ({Perm} +. q) {Model});\n" +
             "}");
 
         // F33 again: the meta-argument-defaulted permission binder does not match a vtable
         // field type, so every slot is eta-expanded here exactly as a leaf's is.
+        // R9.26. The table is its own definition, at its own type, so that each slot's
+        // lambda is checked against the slot's type and not against an unknown.
+        var pkgName = Names.ClassBasePkg(c.Name, parent.Name);
+        var pkgInv = $"({pkgName}_inv qp)";
         var pkg = new StringBuilder();
-        pkg.AppendLine($"let {Names.ClassBasePkg(c.Name, parent.Name)}{tb.Implicit} (qp: {vtbl}) :" +
-                       $" {ParentType(c, Names.ClassVtbl(parent.Name))} = {{");
-        pkg.AppendLine("  impl = qp.impl;");
-        pkg.AppendLine($"  inv = (fun (x: qp.impl) ({Perm}: perm) ({Model}: {pModel}) ->" +
-                       $" {asBase} qp x {Perm} {Model});");
+        pkg.AppendLine($"unfold let {pkgName}_inv{tb.Implicit} (qp: {vtbl}) : qp.impl -> perm -> {pModel} -> slprop =");
+        pkg.AppendLine($"  fun (x: qp.impl) ({Perm}: perm) ({Model}: {pModel}) -> {asBase} qp x {Perm} {Model}");
+        pkg.AppendLine($"let {pkgName}_slots{tb.Implicit} (qp: {vtbl}) :" +
+                       $" {ParentType(c, Names.ClassSlots(parent.Name))} qp.impl {pkgInv} =");
+        pkg.AppendLine($"  {ParentType(c, Names.ClassMkSlots(parent.Name))} qp.impl {pkgInv}");
         foreach (var v in inherited)
         {
             var plan = SlotPlan(parent, v, "x", "qp.impl",
                 (p, m) => $"{asBase} qp x {p} {m}", c);
             var pass = string.Concat(Value(v).Select(p => " " + Names.Local(p.Name)));
-            pkg.AppendLine($"  {Names.VtblSlot(Member(v))} = (fun {string.Join(" ", plan.Binders)} ->");
-            pkg.AppendLine($"    {Names.ClassPkgSlot(c.Name, Member(v))} qp x{pass}{GhostArguments(plan)});");
+            pkg.AppendLine($"  (fun {string.Join(" ", plan.Binders)} ->");
+            pkg.AppendLine($"    {Names.ClassPkgSlot(c.Name, Member(v))} qp x{pass}{GhostArguments(plan)})");
         }
-        pkg.AppendLine($"  vshare = (fun (x: qp.impl) (#{Perm}: perm) (#{Model}: erased {pModel}) ->");
-        pkg.AppendLine($"    {Names.ClassPkgSlot(c.Name, "share")} qp x #{Perm} #{Model});");
-        pkg.AppendLine($"  vgather = (fun (x: qp.impl) ({Perm}: perm) (q: perm)" +
+        pkg.AppendLine($"  (fun (x: qp.impl) (#{Perm}: perm) (#{Model}: erased {pModel}) ->");
+        pkg.AppendLine($"    {Names.ClassPkgSlot(c.Name, "share")} qp x #{Perm} #{Model})");
+        pkg.AppendLine($"  (fun (x: qp.impl) ({Perm}: perm) (q: perm)" +
                        $" (#{Model}: erased {pModel}) (#{alt}: erased {pModel}) ->");
-        pkg.AppendLine($"    {Names.ClassPkgSlot(c.Name, "gather")} qp x {Perm} q #{Model} #{alt});");
-        pkg.Append("}");
+        pkg.AppendLine($"    {Names.ClassPkgSlot(c.Name, "gather")} qp x {Perm} q #{Model} #{alt})");
+        pkg.AppendLine($"let {pkgName}{tb.Implicit} (qp: {vtbl}) :" +
+                       $" {ParentType(c, Names.ClassVtbl(parent.Name))} =");
+        pkg.Append($"  {{ impl = qp.impl; inv = {pkgInv}; tbl = {pkgName}_slots qp }}");
         parts.Private(pkg.ToString());
 
         // R9.18. The parent object record a value of this class presents as. `sub` carries
@@ -498,7 +515,10 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
             $"{Names.ClassView(c.Name)}{tb.Implicit} (o: {tb.App(Names.ClassObj(c.Name))}) : {ParentType(c, Names.ClassObj(parent.Name))}",
             $"let {Names.ClassView(c.Name)}{tb.Implicit} (o: {tb.App(Names.ClassObj(c.Name))}) :" +
             $" {ParentType(c, Names.ClassObj(parent.Name))} =\n" +
-            $"  {{ pkg = {Names.ClassBasePkg(c.Name, parent.Name)} o.pkg; rep = o.rep;" +
+            // R9.26. Both `impl`s are the one projector of `Dispatch.vt` at different
+            // indices, which the unifier compares index by index without unfolding the
+            // package, so the equation goes to SMT.
+            $"  {{ pkg = {Names.ClassBasePkg(c.Name, parent.Name)} o.pkg; rep = coerce_eq () o.rep;" +
             " sub = Dn.mkdyn o }");
     }
 
@@ -539,7 +559,7 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
         body.AppendLine($"  unfold ({asBase} qp x {perm} {Model});");
         body.AppendLine($"  with {own}. assert (qp.inv x {perm} {own});");
         // F31: a stored Pulse computation must be let-bound before it is applied.
-        body.AppendLine($"  let f = qp.{Names.VtblSlot(Member(v))};");
+        body.AppendLine($"  let f = qp.tbl.{Names.VtblSlot(Member(v))};");
         if (plan.Raises is not null) body.AppendLine($"  let invoke = {InvokeName(c, v)}{tb.Arguments};");
         // R9.12b, the same rule at the other dispatch site: bound when there is a value,
         // returned after the fold, in both branches.
@@ -794,7 +814,7 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
         body.AppendLine($"  rewrite ({at} {Obj} {perm} {Model}) as ({at} ob {perm} {Model});");
         body.AppendLine($"  unfold ({at} ob {perm} {Model});");
         // F31: a stored Pulse computation must be let-bound before it is applied.
-        body.AppendLine($"  let f = ob.pkg.{Names.VtblSlot(Member(v))};");
+        body.AppendLine($"  let f = ob.pkg.tbl.{Names.VtblSlot(Member(v))};");
         if (indexed.Raises is not null) body.AppendLine($"  let invoke = {InvokeName(c, v)}{tb.Arguments};");
         // R9.12b. The slot's result is bound exactly when the slot has one, and returned
         // after the invariant is folded back, in both branches. It used to be bound only in
@@ -890,7 +910,7 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
             "\n{\n" +
             $"  unfold ({invAt} s {Obj} {Perm} {Model});\n" +
             $"  unfold ({at} {Obj} {Perm} {Model});\n" +
-            $"  let f = {Obj}.pkg.vshare;\n" +
+            $"  let f = {Obj}.pkg.tbl.vshare;\n" +
             $"  f {Obj}.rep #{Perm} #{Model};\n" +
             $"  fold ({at} {Obj} {half} {Model});\n" +
             $"  fold ({at} {Obj} {half} {Model});\n" +
@@ -927,7 +947,7 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
             $"  unfold ({invAt} s {Obj} q {alt});\n" +
             $"  unfold ({at} {Obj} {Perm} {Model});\n" +
             $"  unfold ({at} {Obj} q {alt});\n" +
-            $"  let g = {Obj}.pkg.vgather;\n" +
+            $"  let g = {Obj}.pkg.tbl.vgather;\n" +
             $"  g {Obj}.rep {Perm} q #{Model} #{alt};\n" +
             $"  fold ({at} {Obj} ({Perm} +. q) {Model});\n" +
             $"  fold ({invAt} s {Obj} ({Perm} +. q) {Model});\n" +
@@ -1004,11 +1024,18 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
 
         // F33: F21's meta-argument-defaulted permission binder does not match a vtable
         // field type, so every slot is eta-expanded at the pack site.
+        // R9.26. As at a derived package: the table is its own definition, at its own type.
+        string Ref(string name) => defaults.IsEmpty ? tb.App(name) :
+            $"({name}{tb.Arguments}" +
+            string.Concat(c.TypeParameters.Select(p => $" #equality_{Names.TypeParam(p)}")) +
+            string.Concat(defaults.Select(p => $" #default_{Names.TypeParam(p)}")) + ")";
+        var vName = Names.ClassVtblValue(c.Name);
         var vtbl = new StringBuilder();
-        vtbl.AppendLine($"let {Names.ClassVtblValue(c.Name)}{tb.Explicit}{defaultBinders} : {ParentType(c, Names.ClassVtbl(parent.Name))} = {{");
-        vtbl.AppendLine($"  impl = {self};");
-        vtbl.AppendLine($"  inv = (fun (x: {self}) ({Perm}: perm) ({Model}: {pModel}) ->" +
-                        $" {asBase} x #{Perm} {Model});");
+        vtbl.AppendLine($"unfold let {vName}_inv{tb.Explicit}{defaultBinders} : {self} -> perm -> {pModel} -> slprop =");
+        vtbl.AppendLine($"  fun (x: {self}) ({Perm}: perm) ({Model}: {pModel}) -> {asBase} x #{Perm} {Model}");
+        vtbl.AppendLine($"let {vName}_slots{tb.Explicit}{defaultBinders} :" +
+                        $" {ParentType(c, Names.ClassSlots(parent.Name))} {self} {Ref(vName + "_inv")} =");
+        vtbl.AppendLine($"  {ParentType(c, Names.ClassMkSlots(parent.Name))} {self} {Ref(vName + "_inv")}");
         foreach (var v in virtuals)
         {
             var o = overrides.FirstOrDefault(m => Member(m) == Member(v));
@@ -1016,21 +1043,22 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
             var plan = SlotPlan(parent, v, "x", self,
                 (p, m) => $"{asBase} x #{p} {m}", c);
             var pass = string.Concat(Value(v).Select(p => " " + Names.Local(p.Name)));
-            vtbl.AppendLine($"  {Names.VtblSlot(Member(v))} = (fun {string.Join(" ", plan.Binders)} ->");
+            vtbl.AppendLine($"  (fun {string.Join(" ", plan.Binders)} ->");
             // D2. A total override fills a divergent slot through `lift_stt_div`.
             var lift = v.Divergent && !o.Divergent;
             vtbl.AppendLine($"    {(lift ? "lift_stt_div (" : "")}{Names.FunctionModule(o.Name)}.{Names.Function(o.Name)}" +
-                            $"{tb.Arguments} x{pass}{GhostArguments(plan)}{(lift ? ")" : "")});");
+                            $"{tb.Arguments} x{pass}{GhostArguments(plan)}{(lift ? ")" : "")})");
         }
         // R9.11. The leaf already has R3.10d's bodies; they are lifted to the base model by
         // the same `as_B` view every method goes through.
-        vtbl.AppendLine($"  vshare = (fun (x: {self}) (#{Perm}: perm) (#{Model}: erased {pModel}) ->");
-        vtbl.AppendLine($"    {mod}.{Names.ClassAsBase(c.Name, parent.Name)}_share x #{Perm} #{Model});");
-        vtbl.AppendLine($"  vgather = (fun (x: {self}) ({Perm}: perm) (q: perm)" +
+        vtbl.AppendLine($"  (fun (x: {self}) (#{Perm}: perm) (#{Model}: erased {pModel}) ->");
+        vtbl.AppendLine($"    {mod}.{Names.ClassAsBase(c.Name, parent.Name)}_share x #{Perm} #{Model})");
+        vtbl.AppendLine($"  (fun (x: {self}) ({Perm}: perm) (q: perm)" +
                         $" (#{Model}: erased {pModel}) (#{Names.Alt(Model)}: erased {pModel}) ->");
         vtbl.AppendLine($"    {mod}.{Names.ClassAsBase(c.Name, parent.Name)}_gather x {Perm} q" +
-                        $" #{Model} #{Names.Alt(Model)});");
-        vtbl.Append("}");
+                        $" #{Model} #{Names.Alt(Model)})");
+        vtbl.AppendLine($"let {vName}{tb.Explicit}{defaultBinders} : {ParentType(c, Names.ClassVtbl(parent.Name))} =");
+        vtbl.Append($"  {{ impl = {self}; inv = {Ref(vName + "_inv")}; tbl = {Ref(vName + "_slots")} }}");
         parts.Private(vtbl.ToString());
 
         // R9.8. The object record is built at the *base's* type: the reference is made once,
@@ -1243,6 +1271,9 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
 
     private const string PostModel = "post_this";
 
+    /// <summary>R9.26. The library module every hierarchy's vtable and object record come from.</summary>
+    private const string Dispatch = "Pulse.Lib.CSharp.Dispatch";
+
     /// <summary>
     /// R9.3-adjacent, without the diagnostic: whether a virtual method has a slot. A
     /// subclass asks this about its ancestors' methods, which have already been checked and
@@ -1362,7 +1393,7 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
             $" {string.Join(" ", plan.Binders)}\n" +
             $"  : {Stt(v)} ({Effects}.outcome exn ({Types.Render(v.ReturnType)}))" +
             $" ({plan.Requires}) ({OutcomePost(plan)}) =\n" +
-            $"  qp.{Names.VtblSlot(Member(v))} x{args}{GhostArguments(plan)}");
+            $"  qp.tbl.{Names.VtblSlot(Member(v))} x{args}{GhostArguments(plan)}");
     }
 
     private static string CallAndRestore(string call, string cleanup, bool returnsValue, bool raises)
@@ -1444,6 +1475,8 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
         sb.AppendLine("module T = FStar.Tactics");
         sb.AppendLine("module Dn = FStar.Dyn");
         sb.AppendLine("module CAs = Pulse.Lib.CSharp.Assumptions");
+        // R9.26. The vtable and object record fields are this module's.
+        sb.AppendLine($"open {Dispatch}");
         sb.AppendLine();
     }
 }
