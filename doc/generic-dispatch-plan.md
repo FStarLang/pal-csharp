@@ -455,7 +455,8 @@ every definition tried so far mentions `owns` again. Options:
    If `stt` is redefined without `Dv`, the annotations still check, but only for
    some definitions (`NoDvSttPositivity.fst`):
    - Accepted: a tree with `a` and `post` as uniform parameters, with or without
-     `Par`. With `Par`, forked threads need their own unit-result layer.
+     `Par`. With `Par`, forked threads need their own unit-result layer;
+     `ParamActionTree.fst` is a full candidate with bind, fork and a total step.
    - Accepted: a state-passing denotation, if slprop's interpretation is positive.
    - Rejected: today's `Sem.m` with total continuations, because `Par` uses `a`
      non-uniformly as an index.

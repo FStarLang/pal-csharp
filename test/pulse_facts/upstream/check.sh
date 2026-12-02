@@ -39,3 +39,6 @@ echo "ok: rejected without the patch (strict positivity)"
 
 "$FSTAR" "$HERE/NoDvSttPositivity.fst" >/dev/null
 echo "ok: NoDvSttPositivity.fst (Dv-free stt candidates)"
+
+"$FSTAR" "$HERE/ParamActionTree.fst" >/dev/null
+echo "ok: ParamActionTree.fst (Dv-free action tree with Par)"
