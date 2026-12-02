@@ -228,7 +228,8 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
         // the parent's `impl` this class's *reference* type rather than a leaf's
         // representation, and so what lets a leaf implement one vtable and get every
         // ancestor's for free.
-        foreach (var v in slots.Where(v => !v.Throws.IsEmpty)) EmitInvoke(parts, c, v);
+        // S1. A knot that throws is applied through its `_call`, which returns the outcome.
+        foreach (var v in slots.Where(v => !v.Throws.IsEmpty && !(knots && IsKnot(v)))) EmitInvoke(parts, c, v);
         if (knots) foreach (var v in slots.Where(IsKnot)) EmitKnotCall(parts, c, v);
         if (parent is not null) EmitDerived(parts, c, parent, inherited);
 
@@ -850,7 +851,8 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
         parts.Private($"let {KnotCallName(c, v)}{tb.Explicit} (qp: {tb.App(Names.ClassVtbl(c.Name))})" +
             $" ({Names.Up}: {UpType(c, null, "qp.impl", "qp.inv")})" +
             $" {string.Join(" ", plan.Binders)}\n" +
-            $"  : stt_div ({Types.Render(v.ReturnType)}) ({plan.Requires}) ({OutcomePost(plan)}) =\n" +
+            $"  : stt_div ({(plan.Raises is null ? Types.Render(v.ReturnType) : $"{Effects}.outcome exn ({Types.Render(v.ReturnType)})")})" +
+            $" ({plan.Requires}) ({OutcomePost(plan)}) =\n" +
             $"  hide_div (fun () -> qp.tbl.{Names.VtblSlot(Member(v))} {Names.Up} x{args}{GhostArguments(plan)})");
     }
 
@@ -977,7 +979,7 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
         body.AppendLine($"  unfold ({at} ob {perm} {Model});");
         // F31: a stored Pulse computation must be let-bound before it is applied.
         body.AppendLine($"  let f = ob.pkg.tbl.{Names.VtblSlot(Member(v))};");
-        if (indexed.Raises is not null) body.AppendLine($"  let invoke = {InvokeName(c, v)}{tb.Arguments};");
+        if (indexed.Raises is not null && !knot) body.AppendLine($"  let invoke = {InvokeName(c, v)}{tb.Arguments};");
         // R9.12b. The slot's result is bound exactly when the slot has one, and returned
         // after the invariant is folded back, in both branches. It used to be bound only in
         // the read-only branch, so a virtual method that *both* mutated and returned a
@@ -1027,7 +1029,15 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
         }
         // D4. An owned result of the root's type comes back through its `dyn`.
         if (knot && !v.LendsThis) cleanup.AppendLine($"  {Names.ClassOfRoot(c.Name)} v;");
-        body.Append(CallAndRestore(call, cleanup.ToString(), returnsValue, indexed.Raises is not null));
+        // S1. A lending knot that raised lent nothing: its receiver comes back as a mutating
+        // call's does.
+        string? raised = knot && v.LendsThis && indexed.Raises is not null
+            ? $"  with {MethodPlan.RaisedOwner}. assert (ob.pkg.inv ob.rep {perm} {MethodPlan.RaisedOwner});\n" +
+              $"  fold ({at} ob {perm} {MethodPlan.RaisedOwner});\n" +
+              $"  rewrite ({at} ob {perm} {MethodPlan.RaisedOwner}) as ({at} {Obj} {perm} {MethodPlan.RaisedOwner});\n" +
+              $"  fold ({invAt} s {Obj} {perm} {MethodPlan.RaisedOwner});\n"
+            : null;
+        body.Append(CallAndRestore(call, cleanup.ToString(), returnsValue, indexed.Raises is not null, raised));
         body.Append("}");
         parts.Code(sb.ToString(), "\n" + body);
 
@@ -1088,9 +1098,45 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
         {
             cleanup2.AppendLine($"  {Names.ClassForgetImpl(c.Name)} s (hide {Obj}) #{perm} #{Model};");
         }
-        body2.Append(CallAndRestore(inner, cleanup2.ToString(), returnsValue, plain.Raises is not null));
+        string? raised2 = knot && v.LendsThis && plain.Raises is not null
+            ? $"  with {MethodPlan.RaisedOwner}. assert ({invAt} s (hide {Obj}) {perm} {MethodPlan.RaisedOwner});\n" +
+              $"  {Names.ClassForgetImpl(c.Name)} s (hide {Obj}) #{perm} #{MethodPlan.RaisedOwner};\n"
+            : null;
+        body2.Append(CallAndRestore(inner, cleanup2.ToString(), returnsValue, plain.Raises is not null, raised2));
         body2.Append("}");
         parts.Code(sb2.ToString(), "\n" + body2);
+
+        // R19.2a. A caller unwinding its own ownership on the exceptional path takes the
+        // exception as data, as from a function's `__outcome` adapter (R19.2).
+        if (plain.Raises is { } outcomeRaises)
+        {
+            var outcome = "call_outcome";
+            var resultType = $"FStar.Pervasives.either ({Types.Render(v.ReturnType)}) exn";
+            var settled = $"(match {outcome} with\n" +
+                $"    | Inl {Names.Result} -> ({plain.Ensures})\n" +
+                $"    | Inr {MethodPlan.Thrown} -> ({outcomeRaises} {MethodPlan.Thrown}))";
+            var head = new StringBuilder();
+            head.AppendLine($"{Fn(v)} {Names.DispatchOutcome(c.Name, Member(v))}{tb.Explicit} {string.Join(" ", plain.Binders)}");
+            head.AppendLine($"  requires {plain.Requires}");
+            head.AppendLine($"  returns {outcome}: {resultType}");
+            head.Append($"  ensures {settled}");
+            var arguments = plain.Binders.Select(b => b.StartsWith("{|", StringComparison.Ordinal)
+                ? "#" + CodeEmitter.BinderName(b) : CodeEmitter.CallArgument(b));
+            var adapter = new StringBuilder();
+            adapter.AppendLine("{");
+            adapter.AppendLine("  try");
+            adapter.AppendLine($"    returns {outcome}: {resultType}");
+            adapter.AppendLine($"    ensures {settled}");
+            adapter.AppendLine($"    raises {outcomeRaises}");
+            adapter.AppendLine("  {");
+            adapter.AppendLine($"    let {Names.Result} = {Names.Dispatch(c.Name, Member(v))}{tb.Arguments} {string.Join(" ", arguments)};");
+            adapter.AppendLine($"    Inl {Names.Result}");
+            adapter.AppendLine("  } catch {");
+            adapter.AppendLine($"    {MethodPlan.Thrown} -> {{ Inr {MethodPlan.Thrown} }}");
+            adapter.AppendLine("  }");
+            adapter.Append('}');
+            parts.Code(head.ToString(), "\n" + adapter);
+        }
     }
 
     /// <summary>R9.11. Dispatched sharing and gathering, both ghost.</summary>
@@ -1254,6 +1300,7 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
             vtbl.AppendLine($"  requires {knot.Requires}");
             vtbl.AppendLine($"  returns {Ret}: {Types.Render(v.ReturnType)}");
             vtbl.AppendLine($"  ensures  {knot.Ensures}");
+            if (knot.Raises is not null) vtbl.AppendLine($"  raises {knot.Raises}");
             vtbl.AppendLine("{");
             vtbl.AppendLine($"  let r = {Names.FunctionModule(o.Name)}.{Names.Function(o.Name)}{tb.Arguments} {Names.Up} x{pass}{GhostArguments(own)};");
             if (v.LendsThis)
@@ -1574,7 +1621,6 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
             string? why =
                 c.BaseType is not null ? "only the root of a hierarchy declares one" :
                 own.Nullable ? "its result must not be nullable" :
-                !v.Throws.IsEmpty ? "it must not declare `[Throws]`" :
                 !v.Divergent ? "the slot names the record it belongs to, which is admitted only " +
                                "as a divergent computation, so it must be `[Divergent]`" : null;
             if (why is null) return true;
@@ -1668,16 +1714,17 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
             $"  qp.tbl.{Names.VtblSlot(Member(v))} x{args}{GhostArguments(plan)}");
     }
 
-    private static string CallAndRestore(string call, string cleanup, bool returnsValue, bool raises)
+    private static string CallAndRestore(string call, string cleanup, bool returnsValue, bool raises,
+        string? raisedCleanup = null)
     {
         if (!raises) return (returnsValue ? $"  let v = {call};\n" : $"  {call};\n") +
             cleanup + (returnsValue ? "  v\n" : "");
-        var nested = string.Concat(cleanup.Split('\n').Where(line => line.Length > 0)
+        static string Nest(string text) => string.Concat(text.Split('\n').Where(line => line.Length > 0)
             .Select(line => "    " + line + "\n"));
         return $"  let outcome = {call};\n  match outcome {{\n" +
-            $"    {Effects}.Normal v -> {{\n{nested}" +
+            $"    {Effects}.Normal v -> {{\n{Nest(cleanup)}" +
             (returnsValue ? "      v\n" : "") + "    }\n" +
-            $"    {Effects}.Raised e -> {{\n{nested}      raise e\n    }}\n  }}\n";
+            $"    {Effects}.Raised e -> {{\n{Nest(raisedCleanup ?? cleanup)}      raise e\n    }}\n  }}\n";
     }
 
     private static string ParentType(IrClass c, string head)

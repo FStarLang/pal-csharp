@@ -541,6 +541,7 @@ public sealed class PulseEmitter(DiagnosticBag diagnostics)
                     {
                         new Provenance(HierarchyEmitter.InvokeName(ab, v), v.Loc),
                         new Provenance(Names.DispatchAt(ab.Name, Names.Member(v.Name, v.DeclaringClass!)) + "_outcome", v.Loc),
+                        new Provenance(Names.DispatchOutcome(ab.Name, Names.Member(v.Name, v.DeclaringClass!)), v.Loc),
                     }),
                     .. ab.Observations.Select(o =>
                         new Provenance(Names.Observation(ab.Name, o.Name), o.Loc)),

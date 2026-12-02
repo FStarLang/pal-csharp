@@ -232,6 +232,9 @@ public static class Names
         "class_" + className + "_" + method;
     public static string DispatchAt(string className, string method) =>
         Dispatch(className, method) + "_at";
+    /// <summary>R19.2a. A raising dispatcher's exception reified, as R19.2 does for a function.</summary>
+    public static string DispatchOutcome(string className, string method) =>
+        Dispatch(className, method) + "__outcome";
 
     /// <summary>R9.6. The base's model as a function of this class's model.</summary>
     public static string ClassForget(string name) => "class_" + name + "__forget";

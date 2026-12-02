@@ -4121,9 +4121,8 @@ which takes the window predicate explicitly, so nested windows restore in any or
 lender keeps its record index. A direct call on a leaf presents the receiver at its base
 view and closes the view at the give-back.
 
-PALCS0868 refuses a knot slot that is declared below the root, is nullable, declares
-`[Throws]` or is not `[Divergent]`, and a class between the root and a leaf that inherits
-one. Classes whose knots construct each other form a cycle between their vtables. This is
+PALCS0868 refuses a knot slot that is declared below the root, is nullable or is not
+`[Divergent]`, and a class between the root and a leaf that inherits one. Classes whose knots construct each other form a cycle between their vtables. This is
 not supported yet and is not diagnosed: F* reports the module cycle. The tests are `test/virtual_lending` (`Cell<T>`, `Box<T>`, a re-lending `Lens<T>`
 and the `ViewClients` `Dispatched`, `Direct` and `Nested` clients), and the
 `KnotNotDivergent`, `KnotIntermediate` and `RelendOwnsMore` cases in `test/diagnostics`. The
@@ -4149,6 +4148,16 @@ after a re-lend, because the restore gives back the lender and not the copy.
 
 The test is `Concrete.cs` in `test/virtual_lending`: `Set<T>`, the window `Sub<T>`, and
 `SetClients`' `Dispatched` and `Nested`.
+
+**R9.27b — A knot may throw, and then it has lent nothing.** A lending knot with `[Throws]`
+has a slot whose result is `Effects.native_outcome exn ret`. The trade is only on the normal
+outcome. On the exceptional one the `raises` clause gives back the receiver at an
+existential `raised_owner` model, as the lender's own invariant, with no window. The
+dispatcher's cleanup re-folds and forgets the receiver on each path. A caller that lends
+an owned local and lets the exception escape takes it back from the `raises` clause, and
+releases it through R19.2a's adapter before the exception leaves. The test is
+`Throwing.cs` in `test/virtual_lending`: `Range<T>.Between(lo, hi)` throws when `lo > hi`.
+The clients are `RangeClients.Dispatched` and `RangeClients.Propagated`, which re-raises.
 
 ### 9.12 Status
 
@@ -6333,6 +6342,14 @@ enumerable loans, performs its ordinary exceptional cleanup, and re-raises the
 same exception. Thus a live iterator restores its source and a temporary snapshot
 is reclaimed before the enclosing `raises` is required. No exception is assumed
 impossible; even an impossible path must discharge the enclosing exception contract.
+
+**R19.2a.** A raising virtual method's plain dispatcher `class_C_M` has the same kind of adapter,
+`class_C_M__outcome`, and a dispatched call with live local ownership goes through it,
+so an owned local that receives the call is released before the exception leaves.
+The adapter is checked like the function one. A reference result is stated at the
+`either`'s projection, so it is rewritten to the call's binder on the normal path. The
+tests are `OpenCellClients.LocalSnapshotOrThrow` in `test/generic_hierarchy` and
+`RangeClients.Propagated` in `test/virtual_lending`.
 
 Pulse does not yet support exception jumps in loop conditions. A direct raising
 call there uses a checked `__nothrow` adapter: it retains the callee's normal

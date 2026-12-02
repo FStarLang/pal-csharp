@@ -77,6 +77,16 @@ public static class OpenCellClients
         return previous;
     }
 
+    // R19.2a. A raising dispatched call on a local: the exception leaves after the local
+    // is released, through the dispatcher's `__outcome` adapter.
+    [Throws(typeof(InvalidOperationException), "fail")]
+    [Ensures("!fail && Result.Length == 1 && Pal.Contents(Result)[0] == value")]
+    public static int[] LocalSnapshotOrThrow(int value, bool fail)
+    {
+        var cell = new OpenCell<int, bool>(value);
+        return cell.SnapshotOrThrow(fail);
+    }
+
     [Ensures("Result == oldValue")]
     public static int Run(int oldValue, int newValue)
     {

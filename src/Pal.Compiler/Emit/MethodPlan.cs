@@ -892,6 +892,13 @@ public sealed class MethodPlan
         // nothing. Snapshotted before the result's conjunct joins.
         var raisesResources = postResources.ToImmutable();
         var raisesExistentials = postExistentials.ToImmutable();
+        // S1. A lending method that raised made no window, so its receiver is still the
+        // caller's, at whatever model the method left it.
+        if (method.LendsThis && lentOwner is not null && !method.Throws.IsEmpty)
+        {
+            raisesResources = raisesResources.Add(lentOwner(RaisedOwner));
+            raisesExistentials = raisesExistentials.Add($"({RaisedOwner}: {lentOwnerModel})");
+        }
 
         if (method.ReturnType is IrClassType { Plain: false } built)
         {
@@ -1046,6 +1053,8 @@ public sealed class MethodPlan
     /// <summary>R9.25. The binders of the restore trade: the window's model as given up, and the owner's.</summary>
     public const string LentWindow = "lent_window";
     public const string LentOwner = "lent_owner";
+    /// <summary>S1. The model a lending method that raised gives its receiver back at.</summary>
+    public const string RaisedOwner = "raised_owner";
 
     /// <summary>
     /// R9.25. <c>forall* w. window(w) @==> exists* o. owner(o) ** pure (restores w o)</c>:

@@ -517,10 +517,11 @@ view of a view. Three things were established:
 **Staged remainder.** Each stage is a separate commit and is checked against
 `samples/dotnet-runtime/pal/SortedSet` before the next.
 
-- **S1. A knot may throw.** `GetViewBetween` declares `[Throws(ArgumentException)]`,
-  and PALCS0868 refuses `[Throws]` on a knot. The knot slot's result becomes the
-  exception sum (R9.25's exception-aware slot, M2) with the trade only on the normal
-  outcome. Test: a throwing `View(lo, hi)` in `test/virtual_lending`.
+- **S1. A knot may throw. Done (R9.27b, R19.2a, `test/virtual_lending/Throwing.cs`).**
+  The knot slot's result is the exception sum, and the trade is only on the normal
+  outcome. On the raise, the receiver is given back at `raised_owner`. Raising
+  dispatched calls with live local ownership now go through a checked dispatcher
+  `__outcome` adapter. This was a gap for every raising virtual call, not only knots.
 - **S2. A region-owned lender.** SortedSet's invariant is
   `SortedSetOwnership.Owner(root, ownershipState, …)` (R32.10). The window must hold the
   lender's region whole while lent and give it back with the lender's model changed only

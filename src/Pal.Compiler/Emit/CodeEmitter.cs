@@ -7446,7 +7446,10 @@ public sealed class CodeEmitter(
         // R9.27. A direct call lending an override's receiver views it at the base before
         // the call takes it; the trade gives it back at that view, closed at the give-back.
         var lendView = owner is null && calleeMethod is { LendsThis: true } ? Bracket(call, raw) : null;
-        Moved(call, raw);
+        // R9.27b. A lending call that raises lent nothing: its receiver comes back on that
+        // path (at `raised_owner`), still the caller's to release.
+        var moved = Moved(call, raw);
+        List<Slot> lentBack = calleeMethod is { LendsThis: true } ? moved : [];
         // R9.12. A call resolved to an `abstract` declaration is a virtual call: it goes
         // to the dispatching wrapper, which recovers the object and runs its vtable slot.
         // Nothing else about the call changes — the arguments, the implicit model binder
@@ -7591,30 +7594,36 @@ public sealed class CodeEmitter(
             Line($"with {before}. assert ({slot.Resource(before)});");
         var noThrow = _loopConditionDepth > 0 && owner is null && raising?.Contains(call.Callee) == true;
         var application = $"{(noThrow ? Names.FunctionNoThrow(call.Callee) : callee)} {applied}";
-        if (!noThrow && !_catching && !_receiverClosedForThrow && owner is null && convert is null && view is null &&
+        // R19.2a. A plain dispatched call is reified through its dispatcher's adapter.
+        if (!noThrow && !_catching && !_receiverClosedForThrow && (owner is null || !indexed) && convert is null && view is null &&
             !call.DoesNotReturn && raising?.Contains(call.Callee) == true &&
-            (_objectLocals.Count > 0 || _unlends.Count > 0 ||
+            (_objectLocals.Count > 0 || lentBack.Count > 0 || _unlends.Count > 0 ||
              _slots.Values.Any(s => s.Kind == SlotKind.NominalIterator)))
         {
             // Reify the checked exception before unwinding local ownership; a native
             // raising call would forward directly to the enclosing exception post.
             var outcome = Fresh();
-            Line($"let {outcome} = {Names.FunctionOutcome(call.Callee)} {applied};");
+            Line($"let {outcome} = {(owner is null ? Names.FunctionOutcome(call.Callee) : Names.DispatchOutcome(owner, member))} {applied};");
             Line($"if (Inr? {outcome}) {{");
             _indent++;
             Line($"rewrite each {outcome} as (Inr (Inr?.v {outcome}));");
             for (var k = _unlends.Count - 1; k >= 0; k--)
                 Line(_unlends[k].Text);
             var opened = _objects;
+            var locals = _objectLocals.ToList();
             _objects = [.. opened.Where(o => o != self && !bracketed.Contains(o) && !closedAround.Contains(o))];
+            _objectLocals.AddRange(lentBack);
             try { ReleaseForThrow(_plan!); }
-            finally { _objects = opened; }
+            finally { _objects = opened; _objectLocals.Clear(); _objectLocals.AddRange(locals); }
             Line($"raise (Inr?.v {outcome});");
             Line("()");
             _indent--;
             Line("} else { () };");
             Line($"rewrite each {outcome} as (Inl (Inl?.v {outcome}));");
             Line($"let {binder} = Inl?.v {outcome};");
+            // A reference result's resource is stated at the projection; it is the binder's.
+            if (call.ResultType is not (null or IrPrim))
+                Line($"rewrite each (Inl?.v {outcome}) as {binder};");
         }
         else
             Line($"let {binder} = {application};");
@@ -7712,17 +7721,20 @@ public sealed class CodeEmitter(
     /// <summary>
     /// R4.9c, R4.12b. Records that a call took ownership of its consumed arguments.
     /// </summary>
-    private void Moved(IrCall call, ImmutableArray<string> args)
+    private List<Slot> Moved(IrCall call, ImmutableArray<string> args)
     {
-        if (consumed is null || !consumed.TryGetValue(call.Callee, out var positions)) return;
+        var moved = new List<Slot>();
+        if (consumed is null || !consumed.TryGetValue(call.Callee, out var positions)) return moved;
         for (var i = 0; i < args.Length; i++)
         {
             if (!positions.Contains(i)) continue;
             if (SlotByBinder(args[i]) is not { Kind: SlotKind.Object } obj) continue;
             foreach (var alias in _slots.Values.Where(s => s.Binder == obj.Binder).ToArray())
                 _slots[alias.Name] = alias with { Kind = SlotKind.Value, Index = null, Given = call.Callee };
+            moved.AddRange(_objectLocals.Where(l => l.Binder == obj.Binder));
             _objectLocals.RemoveAll(l => l.Binder == obj.Binder);
         }
+        return moved;
     }
 
     /// <summary>
