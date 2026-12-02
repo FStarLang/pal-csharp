@@ -163,8 +163,11 @@ public static class CellClients
     }
 }
 
+// R9.22. A type test that may fail is `try_recover`, which is divergent (D3), so these
+// methods and their callers are `[Divergent]`: their contracts are partial correctness.
 public static class TypeTestClients
 {
+    [Divergent]
     [Ensures("Pal.Same(slot.Item, value)")]
     public static void SetLeaf<T, Tag>(Slot<T, Tag> slot, T value)
     {
@@ -178,6 +181,7 @@ public static class TypeTestClients
         }
     }
 
+    [Divergent]
     [Ensures("Pal.Same(slot.Item, value)")]
     public static void SetMiddle<T, Tag>(Slot<T, Tag> slot, T value)
     {
@@ -191,6 +195,7 @@ public static class TypeTestClients
         }
     }
 
+    [Divergent]
     [Ensures("Pal.Same(slot.Item, Old(slot.Item))")]
     public static bool IsDeep<T, Tag>([Frac("p")] Slot<T, Tag> slot)
     {
@@ -203,6 +208,7 @@ public static class TypeTestClients
         return false;
     }
 
+    [Divergent]
     [Ensures("Result == newValue")]
     public static int Client(int oldValue, int newValue)
     {
@@ -211,6 +217,7 @@ public static class TypeTestClients
         return cell.Read();
     }
 
+    [Divergent]
     [Ensures("Result == newValue")]
     public static int DeepClient(int oldValue, int newValue)
     {

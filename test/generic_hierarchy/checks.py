@@ -65,8 +65,8 @@ cases = [
     ("TypeTestPassedArmSkipped", replace_once("            cell.Replace(value);", "            cell.Read();"),
      "Func_TypeTestClients_SetLeaf", False, None),
     ("TypeTestFailedArmSkipped", replace_once(
-        "        else\n        {\n            slot.Replace(value);\n        }\n    }\n\n    [Ensures(\"Pal.Same(slot.Item, value)\")]\n    public static void SetMiddle",
-        "        else\n        {\n            slot.Read();\n        }\n    }\n\n    [Ensures(\"Pal.Same(slot.Item, value)\")]\n    public static void SetMiddle"),
+        "        else\n        {\n            slot.Replace(value);\n        }\n    }\n\n    [Divergent]\n    [Ensures(\"Pal.Same(slot.Item, value)\")]\n    public static void SetMiddle",
+        "        else\n        {\n            slot.Read();\n        }\n    }\n\n    [Divergent]\n    [Ensures(\"Pal.Same(slot.Item, value)\")]\n    public static void SetMiddle"),
      "Func_TypeTestClients_SetLeaf", False, None),
     ("TypeTestDeepArmChanges", replace_once("            T seen = deep.Read();", "            T seen = deep.Replace(deep.Read());"),
      "Func_TypeTestClients_IsDeep", False, None),

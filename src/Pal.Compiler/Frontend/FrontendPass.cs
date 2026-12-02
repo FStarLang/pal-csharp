@@ -2986,6 +2986,14 @@ public static partial class FrontendPass
     // Lower
     // -----------------------------------------------------------------------
 
+    /// <summary>D2. The slot an override ultimately fills: the chain's first declaration.</summary>
+    private static IMethodSymbol? RootOverridden(IMethodSymbol symbol)
+    {
+        var slot = symbol.OverriddenMethod;
+        while (slot?.OverriddenMethod is { } further) slot = further;
+        return slot;
+    }
+
     /// <summary>R30.44. The initial fuel and ifuel <c>[Fuel]</c> sets.</summary>
     private static (int, int)? InitialFuel(IMethodSymbol symbol, WellKnown known, IrLoc loc, DiagnosticBag diagnostics)
     {
@@ -3185,6 +3193,20 @@ public static partial class FrontendPass
                 "a constraint is a typeclass obligation, and the dictionary a call through it " +
                 "would need has not been designed. Drop the constraint, or write the method at " +
                 "the concrete type you need.");
+            return null;
+        }
+
+        // D2. Divergence is part of a slot's contract. A total override of a divergent slot
+        // is lifted into it; a divergent override of a total slot would break the promise
+        // every caller dispatching through the slot relies on.
+        if (symbol.IsOverride && Declarations.Has(symbol, known.DivergentAttribute) &&
+            RootOverridden(symbol) is { } slot && !Declarations.Has(slot, known.DivergentAttribute))
+        {
+            diagnostics.Error("PALCS0598", loc,
+                $"`{symbol.ContainingType.Name}.{symbol.Name}` is `[Divergent]`, but the slot it overrides, " +
+                $"`{slot.ContainingType.Name}.{slot.Name}`, is total. A caller dispatching through a total " +
+                "slot is promised termination, so an override may not take it back. Mark the slot " +
+                "`[Divergent]` too, or prove this override terminates (doc/divergence-plan.md D2).");
             return null;
         }
 

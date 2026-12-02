@@ -527,7 +527,7 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
         var isVoid = v.ReturnType is IrPrim { Kind: PrimKind.Void };
 
         var sig = new StringBuilder();
-        sig.AppendLine($"fn {Names.ClassPkgSlot(c.Name, Member(v))}{tb.Implicit} (qp: {tb.App(Names.ClassVtbl(c.Name))})" +
+        sig.AppendLine($"{Fn(v)} {Names.ClassPkgSlot(c.Name, Member(v))}{tb.Implicit} (qp: {tb.App(Names.ClassVtbl(c.Name))})" +
                        $" {string.Join(" ", plan.Binders)}");
         sig.AppendLine($"  requires {plan.Requires}");
         if (!isVoid) sig.AppendLine($"  returns  {Ret}: {Types.Render(v.ReturnType)}");
@@ -684,7 +684,7 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
         var w = "(reveal w)";
         var vw = $"({viewOf} {w})";
         parts.Code(
-            $"fn {Names.TryDowncastFrom(c.Name, parent.Name)}{tb.Implicit} (s: {pSelf})" +
+            $"divergent fn {Names.TryDowncastFrom(c.Name, parent.Name)}{tb.Implicit} (s: {pSelf})" +
             $" (#{Perm}: perm) (#{Model}: erased {pModel})\n" +
             $"  requires {pInv} s #{Perm} {Model}\n" +
             $"  returns  r: option {self}\n" +
@@ -750,7 +750,7 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
         var binders = string.Join(" -> ", plan.Binders.Select(b => b.Substring(1, b.Length - 2)));
         var result = plan.Raises is null ? Types.Render(v.ReturnType)
             : $"{Effects}.native_outcome exn ({Types.Render(v.ReturnType)})";
-        return $"{binders} ->\n           stt ({result}) ({plan.Requires})\n" +
+        return $"{binders} ->\n           {Stt(v)} ({result}) ({plan.Requires})\n" +
                $"                      ({OutcomePost(plan)})";
     }
 
@@ -775,7 +775,7 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
 
         // The indexed form is the one that dispatches (R9.10).
         var sb = new StringBuilder();
-        sb.AppendLine($"fn {Names.DispatchAt(c.Name, Member(v))}{tb.Explicit} " +
+        sb.AppendLine($"{Fn(v)} {Names.DispatchAt(c.Name, Member(v))}{tb.Explicit} " +
                       $"{string.Join(" ", indexed.Binders.Where(b => !b.StartsWith("(#", StringComparison.Ordinal)))}" +
                       $" (#{Obj}: erased {obj}) " +
                       string.Join(" ", indexed.Binders.Where(b => b.StartsWith("(#", StringComparison.Ordinal))));
@@ -830,7 +830,7 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
                 $"{string.Join(" ", indexed.Binders.Where(b => !b.StartsWith("(#", StringComparison.Ordinal)))}" +
                 $" (#{Obj}: erased {obj}) " +
                 string.Join(" ", indexed.Binders.Where(b => b.StartsWith("(#", StringComparison.Ordinal))) +
-                $"\n  : stt ({Effects}.outcome exn ({Types.Render(v.ReturnType)}))" +
+                $"\n  : {Stt(v)} ({Effects}.outcome exn ({Types.Render(v.ReturnType)}))" +
                 $" ({indexed.Requires}) ({OutcomePost(indexed)}) =\n" +
                 $"  {Names.DispatchAt(c.Name, Member(v))}{tb.Arguments} s{args} #{Obj}{ghosts}");
         }
@@ -838,7 +838,7 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
         // R9.10. The plain form is the indexed one composed with forgetting, so there is
         // one dispatching body per method and not two.
         var sb2 = new StringBuilder();
-        sb2.AppendLine($"fn {Names.Dispatch(c.Name, Member(v))}{tb.Explicit} {string.Join(" ", plain.Binders)}");
+        sb2.AppendLine($"{Fn(v)} {Names.Dispatch(c.Name, Member(v))}{tb.Explicit} {string.Join(" ", plain.Binders)}");
         sb2.AppendLine($"  requires {plain.Requires}");
         sb2.Append(returns);
         sb2.Append($"  ensures  {plain.Ensures}");
@@ -1017,8 +1017,10 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
                 (p, m) => $"{asBase} x #{p} {m}", c);
             var pass = string.Concat(Value(v).Select(p => " " + Names.Local(p.Name)));
             vtbl.AppendLine($"  {Names.VtblSlot(Member(v))} = (fun {string.Join(" ", plan.Binders)} ->");
-            vtbl.AppendLine($"    {Names.FunctionModule(o.Name)}.{Names.Function(o.Name)}" +
-                            $"{tb.Arguments} x{pass}{GhostArguments(plan)});");
+            // D2. A total override fills a divergent slot through `lift_stt_div`.
+            var lift = v.Divergent && !o.Divergent;
+            vtbl.AppendLine($"    {(lift ? "lift_stt_div (" : "")}{Names.FunctionModule(o.Name)}.{Names.Function(o.Name)}" +
+                            $"{tb.Arguments} x{pass}{GhostArguments(plan)}{(lift ? ")" : "")});");
         }
         // R9.11. The leaf already has R3.10d's bodies; they are lifted to the base model by
         // the same `as_B` view every method goes through.
@@ -1143,7 +1145,7 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
             $"  | None -> {pInv} s #{Perm} {Model}");
 
         parts.Code(
-            $"fn {Names.TryDowncastFrom(c.Name, parent.Name)}{tb.Implicit} (s: {pSelf})" +
+            $"divergent fn {Names.TryDowncastFrom(c.Name, parent.Name)}{tb.Implicit} (s: {pSelf})" +
             $" (#{Perm}: perm) (#{Model}: erased {pModel})\n" +
             $"  requires {pInv} s #{Perm} {Model}\n" +
             $"  returns  r: option {self}\n" +
@@ -1291,6 +1293,14 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
     /// inherited virtual keeps the name it was declared with all the way down, so that a
     /// subclass three levels away fills the slot the root named.
     /// </summary>
+    /// <summary>
+    /// D2. A slot's effect is its declaration's: a <c>[Divergent]</c> virtual method is an
+    /// <c>stt_div</c> slot, and everything that dispatches through it is divergent too.
+    /// </summary>
+    private static string Stt(IrMethod v) => v.Divergent ? "stt_div" : "stt";
+
+    private static string Fn(IrMethod v) => v.Divergent ? "divergent fn" : "fn";
+
     private static string Member(IrMethod m) => Names.Member(m.Name, m.DeclaringClass!);
 
     /// <summary>The method's parameters other than the receiver.</summary>
@@ -1350,7 +1360,7 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
         var args = string.Concat(Value(v).Select(p => " " + Names.Local(p.Name)));
         parts.Private($"let {InvokeName(c, v)}{tb.Explicit} (qp: {tb.App(Names.ClassVtbl(c.Name))})" +
             $" {string.Join(" ", plan.Binders)}\n" +
-            $"  : stt ({Effects}.outcome exn ({Types.Render(v.ReturnType)}))" +
+            $"  : {Stt(v)} ({Effects}.outcome exn ({Types.Render(v.ReturnType)}))" +
             $" ({plan.Requires}) ({OutcomePost(plan)}) =\n" +
             $"  qp.{Names.VtblSlot(Member(v))} x{args}{GhostArguments(plan)}");
     }

@@ -65,6 +65,7 @@ public static class LaterClient
 
     // R9.22 across units: this unit's leaf is tested for, and the earlier unit's tests,
     // compiled before ArrayCell existed, are run on it.
+    [Divergent]
     [Ensures("Pal.Same(slot.Item, value)")]
     public static void SetArray<T, Tag>(Slot<T, Tag> slot, T value)
     {
@@ -78,6 +79,7 @@ public static class LaterClient
         }
     }
 
+    [Divergent]
     [Ensures("Result == third")]
     public static int TypeTests(int first, int second, int third)
     {

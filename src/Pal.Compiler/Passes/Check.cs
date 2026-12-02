@@ -190,7 +190,19 @@ public static class Check
         IrMethod m, ImmutableDictionary<string, IrMethod> methods, DiagnosticBag diagnostics)
     {
         if (m.Divergent || m.IsLemma) return;
-        foreach (var call in Statements(m.Body!).SelectMany(Expressions).SelectMany(Subexpressions)
+        var subexpressions = Statements(m.Body!).SelectMany(Expressions).SelectMany(Subexpressions).ToList();
+
+        // D3. A runtime type test is R9.22's `try_recover`, which is `stt_div`: it needs no
+        // witness at the type asked for, so it can tie a knot through the heap.
+        if (subexpressions.OfType<IrClassTest>().FirstOrDefault(t => t.Op == ClassTestKind.Matches) is { } test)
+            diagnostics.Error("PALCS0597", test.Loc,
+                $"`{m.Name}` tests the runtime type of `{test.Source.Name}`, so it must be `[Divergent]`. " +
+                "A type test that may fail is R9.22's `try_recover`, which is divergent: it can " +
+                "recover a function stored after the question was asked, and so build a loop " +
+                "out of the heap. Mark the method `[Divergent]`, accepting a partial-correctness " +
+                "contract (doc/translation.md R9.22).");
+
+        foreach (var call in subexpressions
                      .OfType<IrCall>()
                      .Where(c => c.Kind == CalleeKind.Method)
                      .GroupBy(c => c.Callee).Select(g => g.First()))

@@ -1851,6 +1851,14 @@ method that is not `[Divergent]` may not call one that is (PALCS0596): `stt_div`
 compose into a terminating `fn` (F2). A lambda's callback is always total. See
 doc/divergence-plan.md.
 
+Divergence is part of a virtual method's contract (D2). A `[Divergent]` abstract method is
+an `stt_div` vtable slot (R9.9), and the wrappers that dispatch through it (R9.10, R9.12,
+R9.18) are `divergent fn`, so a call through it is a call of a divergent method. Liskov
+substitution goes one way: a total override of a divergent slot is put in the vtable as
+`lift_stt_div` of itself, and stays total when called directly; a `[Divergent]` override of
+a total slot is refused (PALCS0598), since every caller dispatching through it was promised
+termination.
+
 Case 3 is deliberate: guessing a measure would be the emitter inventing a proof step
 (Rule 3).
 
@@ -3902,8 +3910,13 @@ R9.16 needs the ghost index that names the object; an open-world `x is C c` has 
 because a subclass declared in another assembly may stand behind `x`.
 `Pulse.Lib.CSharp.Assumptions.try_recover` models the CLR header test: it returns
 `Some y` only when the requested type equals the stored type and `y` is the stored value,
-and on `None` it says nothing. It stays in `stt` (it reads the header), and it is
-consistent: the always-`None` computation inhabits it
+and on `None` it says nothing. It is in `stt_div` (doc/divergence-plan.md D3): unlike
+`recover` it needs no witness at the type asked for, so it can recover a function stored
+*after* the question was posed, which ties a Landin knot through the heap — in `stt`, a
+"terminating" function that loops (`test/pulse_facts/DivergenceFacts.fst` §1). So each
+`class_C__try_from_P` is a `divergent fn`, and a method that tests a type must be
+`[Divergent]` (R5.9a; PALCS0597 otherwise). It is consistent: the always-`None`
+computation, lifted by `lift_stt_div`, inhabits it
 (`test/pulse_facts/OpenWorldCastFacts.fst`, `try_recover_never`).
 
 The translation instantiates it at a *refinement of `unit`* whose predicate is "this

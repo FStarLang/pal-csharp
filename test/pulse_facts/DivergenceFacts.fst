@@ -3,12 +3,13 @@ module DivergenceFacts
 /// Why a runtime type test belongs in `stt_div`, and how Palcs code with and without
 /// divergence composes (doc/divergence-plan.md, D0).
 ///
-/// Section 1 is the gap today. R9.22 states `try_recover` in `stt`, which claims the test
-/// terminates. It does, but it needs no witness at the recovered type, so it rebuilds
-/// Landin's knot through the heap. `knot_today` is a terminating `fn` whose run never
-/// returns: the CLR test succeeds every time. The logic stays consistent (R9.22 is
-/// inhabited by `try_recover_never` in OpenWorldCastFacts.fst); what fails is the claim that
-/// `stt` code terminates, which becomes a real claim once `stt` is made total.
+/// Section 1 is the gap R9.22 had before D3, kept as the reason for it. The section
+/// restates the old axiom locally: `try_recover` in `stt`, which claims the test terminates.
+/// It does, but it needs no witness at the recovered type, so it rebuilds Landin's knot
+/// through the heap. `knot_today` is a terminating `fn` whose run never returns: the CLR
+/// test succeeds every time. The logic stays consistent (the axiom is inhabited by an
+/// always-`None` computation); what fails is the claim that `stt` code terminates, which
+/// becomes a real claim once `stt` is made total. R9.22 is now in `stt_div`.
 ///
 /// Section 2 is the discipline. Stated in `stt_div`, the test costs nothing in the logic,
 /// since a computation that never returns inhabits it. The knot is still expressible, but
@@ -27,7 +28,7 @@ let owns (r: B.box Dn.dyn) : slprop =
 
 
 // =================================================================================
-// 1. The gap: R9.22 as stated today, in stt
+// 1. The gap: R9.22 as stated before D3, in stt
 // =================================================================================
 
 assume

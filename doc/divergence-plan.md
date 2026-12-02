@@ -69,7 +69,11 @@ contract, so it belongs with the contract.
   - a total caller rejected by the new diagnostic;
   - a divergent caller of total code accepted.
 
-**D2. Divergence in contracts that are dispatched.**
+**D2. Divergence in contracts that are dispatched.** Done: R5.9a, PALCS0598,
+`test/partial_correctness/Slots.cs` (root, intermediate and leaf classes, total and
+divergent overrides, a throwing slot) and `DivergentOverridesTotal.cs`. Interfaces are not
+yet dispatched (R14.1 refuses constrained type parameters); they are revisited when they
+become dispatchable.
 * A virtual, abstract or interface member's divergence is part of its contract, so a vtable
   slot is typed `stt` or `stt_div` accordingly.
 * Liskov substitution goes one way. An override of a divergent member may be total, since a
@@ -79,7 +83,10 @@ contract, so it belongs with the contract.
 * Library and `[PulseBody]` callees declare their effect. Palcs reads it from the Pulse
   signature it already emits or references.
 
-**D3. Move R9.22 to `stt_div`.**
+**D3. Move R9.22 to `stt_div`.** Done: R9.22, PALCS0597, `TypeTestNotDivergent.cs`; the
+`TypeTestClients` in `test/generic_hierarchy` and `test/generic_hierarchy_client` are
+`[Divergent]`. The existing cast diagnostics cases stop before the test is lowered, so they
+are unchanged.
 * Restate `Pulse.Lib.CSharp.Assumptions.try_recover` in `stt_div`. It then needs no
   logical trust, only extraction faithfulness: the extracted code must be the CLR test.
 * The emitted `class_*__try_from_*` functions become `divergent fn`, so `is`, `as` and

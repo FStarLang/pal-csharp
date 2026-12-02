@@ -51,13 +51,17 @@ module Dn = FStar.Dyn
 assume
 val try_recover (#a: Type u#a) (#b: Type u#a) (#x: erased b)
                 (d: Dn.dyn { d == Dn.mkdyn (reveal x) })
-  : stt (option a) emp (fun r -> pure (match r with
+  : stt_div (option a) emp (fun r -> pure (match r with
       | Some y -> a == b /\ y === reveal x
       | None -> True))
 
 /// Consistency: the signature is inhabited, at every universe, by a computation that
-/// never succeeds. (Written with the `stt` combinators because Pulse `fn`s cannot be
-/// universe-polymorphic.)
+/// never succeeds -- and terminates, lifted into `stt_div` by `lift_stt_div`. (Written with
+/// the combinators because Pulse `fn`s cannot be universe-polymorphic.)
+///
+/// The test is in `stt_div` (doc/divergence-plan.md D3): it needs no witness at the target
+/// type, so it ties a Landin knot through the heap (DivergenceFacts.fst §1), and in `stt` that
+/// knot would be a "terminating" function that loops. Its callers are `divergent fn`s.
 let try_recover_post (#a: Type u#a) (#b: Type u#a) (x: b) (r: option a) : prop =
   match r with
   | Some y -> a == b /\ y === x
@@ -65,11 +69,11 @@ let try_recover_post (#a: Type u#a) (#b: Type u#a) (x: b) (r: option a) : prop =
 
 let try_recover_never (#a: Type u#a) (#b: Type u#a) (#x: erased b)
                       (d: Dn.dyn { d == Dn.mkdyn (reveal x) })
-  : stt (option a) emp (fun r -> pure (try_recover_post (reveal x) r))
-  = C.bind_stt
+  : stt_div (option a) emp (fun r -> pure (try_recover_post (reveal x) r))
+  = C.lift_stt_div (C.bind_stt
       (C.lift_atomic (C.lift_ghost_neutral (C.intro_pure (try_recover_post (reveal x) (None #a)) ())
                                            Pulse.Lib.NonInformative.non_informative_unit))
-      (fun _ -> C.return_stt_noeq (None #a) (fun r -> pure (try_recover_post (reveal x) r)))
+      (fun _ -> C.return_stt_noeq (None #a) (fun r -> pure (try_recover_post (reveal x) r))))
 
 /// The existing `R9.13` axiom, restated so the study is self-contained.
 assume
@@ -127,7 +131,7 @@ let is_pkg (#t: Type0) (w: vtbl t) (o: obj t) : Type u#4 = v: vtbl t { v == o.pk
 let pkg_of (#t: Type0) (w: vtbl t) : Type u#4 = v: vtbl t { v == w }
 
 /// The one emitted cast primitive: test `o.pkg` against a fixed package `w`.
-fn test_pkg (#t: Type0) (w: vtbl t) (o: obj t)
+divergent fn test_pkg (#t: Type0) (w: vtbl t) (o: obj t)
   returns ok: bool
   ensures pure (ok ==> o.pkg == w)
 {
@@ -207,7 +211,7 @@ let as_leaf_post (#t: Type0) (s: base t) (p: perm) (m: t) (r: option (leaf t)) :
   | Some l -> leaf_inv l p m ** pure (s == leaf_up l)
   | None -> base_inv s p m
 
-fn base_as_leaf (#t: Type0) (s: base t) (#p: perm) (#m: erased t)
+divergent fn base_as_leaf (#t: Type0) (s: base t) (#p: perm) (#m: erased t)
   requires base_inv s p m
   returns r: option (leaf t)
   ensures as_leaf_post s p m r
@@ -335,7 +339,7 @@ let as_mid_post (#t: Type0) (s: base t) (p: perm) (m: t) (r: option (mid t)) : s
 /// ```csharp
 /// Mid<T> d = s as Mid<T>;
 /// ```
-fn base_as_mid (#t: Type0) (s: base t) (#p: perm) (#m: erased t)
+divergent fn base_as_mid (#t: Type0) (s: base t) (#p: perm) (#m: erased t)
   requires base_inv s p m
   returns r: option (mid t)
   ensures as_mid_post s p m r
@@ -430,7 +434,7 @@ fn new_midleaf (#t: Type0) (x: t) (k: int)
 }
 
 /// The exact test one level down, against `Mid<T>`'s package table.
-fn test_mpkg (#t: Type0) (w: mvtbl t) (o: mobj t)
+divergent fn test_mpkg (#t: Type0) (w: mvtbl t) (o: mobj t)
   returns ok: bool
   ensures pure (ok ==> o.mpkg == w)
 {
@@ -452,7 +456,7 @@ let as_midleaf_post (#t: Type0) (s: base t) (p: perm) (m: t) (r: option (midleaf
 /// ```csharp
 /// MidLeaf<T> l = s as MidLeaf<T>;     // s : Base<T>, two levels up
 /// ```
-fn base_as_midleaf (#t: Type0) (s: base t) (#p: perm) (#m: erased t)
+divergent fn base_as_midleaf (#t: Type0) (s: base t) (#p: perm) (#m: erased t)
   requires base_inv s p m
   returns r: option (midleaf t)
   ensures as_midleaf_post s p m r
@@ -545,7 +549,7 @@ fn new_late (#t: Type0) (x: t)
 /// ```
 /// Read-only, for any `Base<T>`: the cast either succeeds, letting a `Mid`-only member
 /// be called, or fails and keeps the base ownership. Either way `s` is given back.
-fn extra_or_zero (#t: Type0) (s: base t) (#p: perm) (#m: erased t)
+divergent fn extra_or_zero (#t: Type0) (s: base t) (#p: perm) (#m: erased t)
   preserves base_inv s p m
   returns r: int
 {
@@ -572,7 +576,7 @@ fn extra_or_zero (#t: Type0) (s: base t) (#p: perm) (#m: erased t)
 /// ```
 /// Mutating, through a leaf-only member. The postcondition is exact on both branches
 /// and states which one happened only through the model, never through `None`.
-fn reset (#t: Type0) (s: base t) (x: t) (#m: erased t)
+divergent fn reset (#t: Type0) (s: base t) (x: t) (#m: erased t)
   requires base_inv s 1.0R m
   ensures exists* m'. base_inv s 1.0R m' ** pure (m' == x \/ m' == reveal m)
 {
@@ -592,7 +596,7 @@ fn reset (#t: Type0) (s: base t) (x: t) (#m: erased t)
 
 /// End to end: create a `Leaf`, a `MidLeaf` and a late `Mid` as `Base`, cast each, and
 /// check the contents. Every claim follows from the models; none from a type test.
-fn client ()
+divergent fn client ()
   requires emp
   ensures emp
 {
@@ -640,7 +644,7 @@ fn client ()
 
 /// A failed test is not a proof of "not a `Leaf<T>`".
 [@@expect_failure]
-fn none_is_not_a_refutation (#t: Type0) (w: vtbl t) (o: obj t)
+divergent fn none_is_not_a_refutation (#t: Type0) (w: vtbl t) (o: obj t)
   requires emp
   ensures emp
 {
@@ -650,7 +654,7 @@ fn none_is_not_a_refutation (#t: Type0) (w: vtbl t) (o: obj t)
 
 /// A known `Leaf<T>` is not provably recognised: the test may always fail.
 [@@expect_failure]
-fn known_leaf_is_not_forced (#t: Type0) (r: leaf t)
+divergent fn known_leaf_is_not_forced (#t: Type0) (r: leaf t)
   requires emp
   returns ok: bool
   ensures pure (ok == true)
