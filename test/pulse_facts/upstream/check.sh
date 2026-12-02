@@ -36,3 +36,6 @@ if out="$("$FSTAR" "$HERE/TotalVirtualLendFacts.fst" 2>&1)"; then
 fi
 grep -q "slots does not satisfy the strict positivity condition" <<<"$out"
 echo "ok: rejected without the patch (strict positivity)"
+
+"$FSTAR" "$HERE/NoDvSttPositivity.fst" >/dev/null
+echo "ok: NoDvSttPositivity.fst (Dv-free stt candidates)"

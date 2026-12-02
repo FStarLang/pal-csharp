@@ -452,6 +452,15 @@ every definition tried so far mentions `owns` again. Options:
      connected component;
    - the patch must be accepted upstream.
 
+   If `stt` is redefined without `Dv`, the annotations still check, but only for
+   some definitions (`NoDvSttPositivity.fst`):
+   - Accepted: a tree with `a` and `post` as uniform parameters, with or without
+     `Par`. With `Par`, forked threads need their own unit-result layer.
+   - Accepted: a state-passing denotation, if slprop's interpretation is positive.
+   - Rejected: today's `Sem.m` with total continuations, because `Par` uses `a`
+     non-uniformly as an index.
+   - Rejected: CPS or WP encodings.
+
    Caveat: with `--admit_smt_queries true`, F* 2026.10.25 accepts non-positive
    inductives. Never test positivity in that mode.
 
