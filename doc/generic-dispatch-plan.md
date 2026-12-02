@@ -408,7 +408,7 @@ and F* refuses it. Composing trades is not the problem: the override's
 `_underlying.GetViewBetween` can combine the inner trade with the view's parked state.
 Parameterising the slots by the predicate that returned objects satisfy is accepted. What
 is missing is the fixpoint `self == owns`. Pulse has no guarded fixpoint for slprops, and
-every definition tried so far mentions `owns` again. Options, none chosen yet:
+every definition tried so far mentions `owns` again. Options:
 1. Stratify by an erased level `k`, so that a level-`k+1` table returns level-`k`
    windows. This needs no axiom, but levels enter the public contracts, which bounds the
    depth of views of views. It would weaken specs.
@@ -417,6 +417,18 @@ every definition tried so far mentions `owns` again. Options, none chosen yet:
 3. Find an axiom-free encoding built on `later` and `slprop_ref` (Iris-style guarded
    recursion). This is a research study. Its cost would be later credits at each
    dispatch of a returned window.
+4. Guard the slot with `Dv`. F*'s positivity check does not look under a `Dv` arrow, so
+   a slot may quantify over its own table type. The base predicate is then a
+   non-recursive definition after the table, and the knot closes with no axiom.
+   `VirtualLendFacts.fst` verifies a dispatched view, and a view of that view dispatched
+   again through the table it carries, using only R9.22's `recover`. The cost is
+   termination: the computation leaves `Dv` only through `hide_div`, so dispatch through
+   such a slot is `stt_div`. Every caller is then a `divergent fn`, with partial
+   correctness only. `Dv (stt …)` also passes positivity, but a terminating `fn` cannot
+   call it, as the expected failure `view_total` shows. Only slots whose contracts
+   mention their own hierarchy's objects need this. Today that is `GetViewBetween`.
+   Option 4 is preferred, pending agreement that those methods and their callers may
+   be partially correct.
 
 ### M5. Migrate SortedSet's receiver hierarchy and contracts
 
