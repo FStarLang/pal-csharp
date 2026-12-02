@@ -102,6 +102,7 @@ public static class Catalog
         ("PALCS0593", Severity.Error),
         ("PALCS0594", Severity.Error),
         ("PALCS0595", Severity.Error),
+        ("PALCS0596", Severity.Error),
         ("PALCS0600", Severity.Error),
         ("PALCS0601", Severity.Warning),
         ("PALCS0610", Severity.Error),

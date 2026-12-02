@@ -189,6 +189,7 @@ with the master of nightly-2026-10-31, with Z3 5.3.0. That build's installed
 | F87 | **A `fn` with no `raises` clause must prove it raises nothing.** The default is `raises (fun _ -> pure False)`, so a handler's closing `raise ex` for the classes it does not handle is a proof obligation, discharged by the `try`'s `raises` saying the exception is one of those it handles. `raise e` has every type, so it may be a statement, a branch's value or a tail. A handler is entered with what the `raises` says and nothing else: the facts a callee's `raises` stated about the exception are gone, apart from those the `try`'s `raises` restates. | `test/pulse_facts/ExceptionFacts.fst` P3; `test/throw_catch/Throwing.cs:Classify`, which declares no `[Throws]`. |
 | F88 | **A raise with no expected type is `unit`.** In a branch of an `if` whose type comes only from a `let x : T =` annotation, `raise e` is typed `unit` with postcondition `pure False`; `raise e; let _ = elim_pure_explicit False; false_elim #(T) ()` is a `T`. | `test/record_cases/Shapes.cs:Next`, `ColorOf` (R21.7). |
 | F89 | **The join of an `if` whose branches differ in shape can lose the facts of one.** `if c { stmts; t } else { false }` kept nothing from the then-branch; let-binding the bare `false` in its branch restores the join. | `test/record_cases`, and dmn-feel's `RangeEqual` (R21.4). |
+| F90 | **A `divergent fn` needs no measure but checks one it is given.** `while` without `decreases` and `fn rec` without `decreases` are accepted in a `divergent fn`; a given `decreases` that does not decrease is still refused ("Could not prove termination"). A `divergent fn` may call total `fn`s and declare a nested `divergent fn`. | `test/partial_correctness` (D1) and `test/pulse_facts/DivergenceFacts.fst`; the refused measure reproduced locally (`r1 (n + 1)` under `decreases n`). |
 
 F1 and F8 together **retire** the plan's original top risk: no `cont`-flag rotation and no
 auto-generated short-circuit invariants are needed. F2 introduces a new obligation
@@ -1837,7 +1838,18 @@ The measure is obtained, in order:
    counting over. This is a *syntactic* pattern on the loop's own shape, and it satisfies
    F3's requirement that the measure dereference locals rather than invariant
    existentials;
-3. otherwise the translation **fails with a diagnostic** demanding `Pal.Decreases`.
+3. otherwise the translation **fails with a diagnostic** demanding `Pal.Decreases` —
+   unless the method is `[Divergent]` (R5.9a).
+
+**R5.9a (`[Divergent]`).** A `[Divergent]` method is emitted as a `divergent fn` (Pulse
+`stt_div`): its contract is partial correctness. In it, a loop with no measure from cases 1
+or 2 is emitted as a plain `while`, and a self-recursion without `[Decreases]` is a
+`divergent fn rec` (R10.7's PALCS0568 does not apply); a measure that *is* given is still
+checked (F90). The functions emitted for its sake — `__outcome`, `__nothrow`, the `catch_`
+helpers and the `__split` outlines — are divergent too, since they call what it calls. A
+method that is not `[Divergent]` may not call one that is (PALCS0596): `stt_div` does not
+compose into a terminating `fn` (F2). A lambda's callback is always total. See
+doc/divergence-plan.md.
 
 Case 3 is deliberate: guessing a measure would be the emitter inventing a proof step
 (Rule 3).

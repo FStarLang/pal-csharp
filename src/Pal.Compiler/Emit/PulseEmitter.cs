@@ -2407,7 +2407,8 @@ public sealed class PulseEmitter(DiagnosticBag diagnostics)
         }
 
         origins.Add(new LineOrigin(Lines(sb) + 1, method.Loc));
-        sb.Append(_recursiveMethod ? "fn rec " : "fn ").Append(Names.Function(method.Name));
+        var fnKeyword = method.Divergent ? "divergent fn" : "fn";
+        sb.Append(fnKeyword).Append(_recursiveMethod ? " rec " : " ").Append(Names.Function(method.Name));
         foreach (var b in plan.Binders) sb.Append(' ').Append(b);
         sb.AppendLine();
 
@@ -2471,7 +2472,7 @@ public sealed class PulseEmitter(DiagnosticBag diagnostics)
                 $"    | Inl {Names.Result} -> ({plan.Ensures})\n" +
                 $"    | Inr {MethodPlan.Thrown} -> ({outcomeRaises} {MethodPlan.Thrown}))";
             sb.AppendLine();
-            sb.Append("fn ").Append(Names.FunctionOutcome(method.Name));
+            sb.Append(fnKeyword).Append(' ').Append(Names.FunctionOutcome(method.Name));
             foreach (var b in plan.Binders) sb.Append(' ').Append(b);
             sb.AppendLine();
             sb.AppendLine($"  requires {plan.Requires}");
@@ -2492,7 +2493,7 @@ public sealed class PulseEmitter(DiagnosticBag diagnostics)
             sb.AppendLine("  }");
             sb.AppendLine("}");
             sb.AppendLine();
-            sb.Append("fn ").Append(Names.FunctionNoThrow(method.Name));
+            sb.Append(fnKeyword).Append(' ').Append(Names.FunctionNoThrow(method.Name));
             foreach (var b in plan.Binders) sb.Append(' ').Append(b);
             sb.AppendLine();
             sb.AppendLine($"  requires {plan.Requires} ** pure (forall (e: exn). ~({plan.ThrowsProp("e")}))");

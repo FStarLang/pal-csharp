@@ -105,6 +105,14 @@ public sealed class DecreasesAttribute(string measure) : Attribute
     public string Measure { get; } = measure;
 }
 
+/// <summary>
+/// The method may not terminate: its contract is partial correctness (if it returns, the
+/// postcondition holds). It is emitted as a Pulse <c>divergent fn</c>, so its loops and
+/// recursion need no measure, and only divergent code may call it (doc/divergence-plan.md).
+/// </summary>
+[AttributeUsage(AttributeTargets.Method, AllowMultiple = false)]
+public sealed class DivergentAttribute : Attribute;
+
 // ---------------------------------------------------------------------------
 // Ownership. Most ownership is read off the C# type system (ref/out/in,
 // T[], Span<T>, ReadOnlySpan<T>); these cover the residue.

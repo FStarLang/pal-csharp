@@ -198,6 +198,12 @@ public sealed class CodeEmitter(
     private IrMethod? _method;
 
     /// <summary>
+    /// D1. The keyword for a function emitted for the current method: its local helpers may
+    /// call what it calls, so a divergent method's helpers are divergent too.
+    /// </summary>
+    private string FnKeyword => _method?.Divergent == true ? "divergent fn" : "fn";
+
+    /// <summary>
     /// R19.3. The exceptions that may escape the innermost enclosing construct, as a
     /// predicate of the exception's binder: the method's <c>[Throws]</c> at the top, and
     /// inside a <c>try</c> its own <c>raises</c>. Innermost last.
@@ -432,7 +438,7 @@ public sealed class CodeEmitter(
 
         var name = $"{Names.Function(method.Name)}__split{_outlined.Count}";
         var header = new System.Text.StringBuilder();
-        header.Append("fn ").Append(name);
+        header.Append(FnKeyword).Append(' ').Append(name);
         foreach (var b in plan.Binders) header.Append(' ').Append(b);
         foreach (var (b, _) in parameters) header.Append(' ').Append(b);
         header.Append('\n');
@@ -1002,7 +1008,7 @@ public sealed class CodeEmitter(
             $"pure (None? {res} ==> ({string.Join(" /\\ ", normal)})) ** " +
             $"pure (Some? {res} ==> (let {ex} = Some?.v {res} in {string.Join(" \\/ ", thrown)}))";
         var helper = $"catch_{_try++}";
-        Line($"fn {helper} ()");
+        Line($"{FnKeyword} {helper} ()");
         _indent++;
         Line($"requires {inv} {obj} {m}");
         Line($"returns {res}: option exn");
@@ -5378,7 +5384,7 @@ public sealed class CodeEmitter(
         var thrown = cases.Count == 0 ? "True" : string.Join(" \\/ ", cases);
         var settled = $"{held} ** pure (None? {res} ==> ({normal})) ** " +
             $"pure (Some? {res} ==> (let {ex} = Some?.v {res} in {thrown}))";
-        Line($"fn {helper} ()");
+        Line($"{FnKeyword} {helper} ()");
         _indent++;
         Line($"requires {held}");
         Line($"returns {res}: option exn");
@@ -7212,7 +7218,7 @@ public sealed class CodeEmitter(
             $"pure (Inr? {outcome} ==> (let {exception} = Inr?.v {outcome} in {thrown}))";
         var helper = $"catch_{_try++}";
         var resultType = $"FStar.Pervasives.either ({Types.Render(call.ResultType)}) exn";
-        Line($"fn {helper} ()");
+        Line($"{FnKeyword} {helper} ()");
         _indent++;
         Line($"requires {held.Resource(before)}");
         Line($"returns {outcome}: {resultType}");

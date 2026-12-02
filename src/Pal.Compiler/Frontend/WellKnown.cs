@@ -42,6 +42,7 @@ public sealed class WellKnown
         PreservesAttribute = Type("PreservesAttribute");
         PreservesValueAttribute = Type("PreservesValueAttribute");
         DecreasesAttribute = Type("DecreasesAttribute");
+        DivergentAttribute = Type("DivergentAttribute");
         ConsumesAttribute = Type("ConsumesAttribute");
         ExactlyAttribute = Type("ExactlyAttribute");
         CallbackAttribute = Type("CallbackAttribute");
@@ -208,6 +209,8 @@ public sealed class WellKnown
     public INamedTypeSymbol PreservesAttribute { get; }
     public INamedTypeSymbol PreservesValueAttribute { get; }
     public INamedTypeSymbol DecreasesAttribute { get; }
+    /// <summary><c>[Divergent]</c>: partial correctness, emitted as <c>divergent fn</c>.</summary>
+    public INamedTypeSymbol DivergentAttribute { get; }
     public INamedTypeSymbol ConsumesAttribute { get; }
     public INamedTypeSymbol ExactlyAttribute { get; }
     /// <summary>R27.39. <c>[Callback]</c>: a delegate parameter called with region pointers.</summary>

@@ -52,9 +52,10 @@ unbounded waits are `stt_div` in Pulse.
 **D0. Study.** Done. `DivergenceFacts.fst` and `DivergenceControl.fst`, both checked by
 `test/pulse_facts/Makefile`.
 
-**D1. Surface and emission.**
-* Add a `[Divergent]` attribute to `Pal.Annotations`, with a statement-form
-  `Pal.Divergent()` alongside `Pal.Decreases`. It means "partial correctness".
+**D1. Surface and emission.** Done: `test/partial_correctness`, `TotalCallsDivergent.cs`, R5.9a.
+The statement form `Pal.Divergent()` was dropped: divergence is a property of a method's
+contract, so it belongs with the contract.
+* Add a `[Divergent]` attribute to `Pal.Annotations`. It means "partial correctness".
 * Record `Divergent` on `IrMethod`.
 * Emit `divergent fn` or `divergent fn rec` (`PulseEmitter.cs` near line 2410).
 * In a divergent method, a loop or recursion without a measure is allowed: R5.9 and R10.7's

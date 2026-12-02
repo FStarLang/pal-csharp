@@ -3202,6 +3202,7 @@ public static partial class FrontendPass
             IsLemma = candidate.Kind == CalleeKind.Lemma,
             PulseBody = pulseBody,
             Admit = admitted,
+            Divergent = Declarations.Has(symbol, known.DivergentAttribute),
             Implements = implemented,
             RlimitFactor = Declarations.Find(symbol, known.RlimitAttribute) is { ConstructorArguments: [{ Value: int factor }] } && factor > 0
                 ? factor : null,

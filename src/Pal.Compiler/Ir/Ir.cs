@@ -1077,6 +1077,12 @@ public sealed record IrMethod(
     /// </summary>
     public ImmutableArray<string> DefaultedTypeParameters { get; init; } = [];
     public bool Admit { get; init; }
+    /// <summary>
+    /// <c>[Divergent]</c>: the method's contract is partial correctness. It is emitted as a
+    /// <c>divergent fn</c> (Pulse <c>stt_div</c>), its loops and recursion need no measure,
+    /// and a total method may not call it (doc/divergence-plan.md D1).
+    /// </summary>
+    public bool Divergent { get; init; }
     /// <summary>R22.31. The method's `[Rlimit]` factor, if any.</summary>
     public int? RlimitFactor { get; init; }
     /// <summary>R30.44. The method's `[Fuel]` initial fuel and ifuel, if any.</summary>
