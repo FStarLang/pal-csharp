@@ -171,6 +171,7 @@ public static class Catalog
         ("PALCS0865", Severity.Error),
         ("PALCS0866", Severity.Error),
         ("PALCS0867", Severity.Error),
+        ("PALCS0868", Severity.Error),
         ("PALCS0880", Severity.Error),
         ("PALCS0881", Severity.Error),
         ("PALCS0882", Severity.Error),

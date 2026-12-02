@@ -38,3 +38,14 @@ let root_inv_at (#model: Type0) (#slots: slots_of model) (s: Dn.dyn) (o: erased 
 
 let root_inv (#model: Type0) (#slots: slots_of model) (s: Dn.dyn) (p: perm) (m: model) : slprop =
   exists* (o: obj slots). root_inv_at s (hide o) p m
+
+// R9.27. What a slot returning the base type is handed besides the receiver: a way to
+// make an object of the receiver's own class from a representation, as the C# object
+// header names its class. A method that builds an object of its own class reaches its
+// own vtable through this, which is the only way it can: the vtable holds the method.
+let same_class (#model: Type0) (#slots: slots_of model) (i: Type0) (iv: i -> perm -> model -> slprop) =
+  y: i -> o: obj slots { o.pkg.inv o.rep == iv y }
+
+let sibling (#model: Type0) (#slots: slots_of model) (o: obj slots)
+    : same_class #model #slots o.pkg.impl o.pkg.inv =
+  fun y -> { pkg = o.pkg; rep = y; sub = o.sub }

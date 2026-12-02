@@ -4060,7 +4060,7 @@ PALCS0867 refuses:
 - `[Restores]` without `[return: Lends("this")]`;
 - an owner other than `this`;
 - a static, `abstract`, `virtual` or `override` lending method: a slot cannot prove a trade
-  for a class it does not know;
+  for a class it does not know, except through a knot (R9.27);
 - a result that is not an object;
 - a body that does not return a window as described above;
 - a `Pal.Restore` whose owner is not the object the window was lent.
@@ -4086,6 +4086,48 @@ invariant. `P_slots` is the root's slots, built with `mk_slots`. `P` is the pack
 package types differ only in implicit indices that the unifier does not unfold. The emitted
 code is unchanged, and the encoding gives later rules a single obj type to name at every
 level.
+
+**R9.27 — A `virtual` method may lend its receiver, through a knot in the root's table.**
+R9.25 refuses a lending slot because the slot's postcondition names the root's own object
+type, which is not strictly positive in today's `stt`. A `[Divergent]` virtual method on an
+`abstract` root that returns the root itself (`public abstract Cell<T> View()`) is now a
+*knot* slot. Its type is guarded by `Dv`, which the positivity check accepts, and its
+dispatcher leaves `Dv` with `hide_div`, so it is a divergent member (D2 in
+`doc/divergence-plan.md`). Only code that calls a knot is divergent.
+
+The table and the object record cannot name each other, so a knot slot takes the
+receiver's *own class* as an argument:
+
+```fstar
+up: Dispatch.same_class impl inv  (* = y:impl -> o:obj slots{o.pkg.inv o.rep == inv y} *)
+```
+
+`up` turns a representation of the receiver's class back into a root object. The
+dispatcher passes `Dispatch.sibling ob`, which reattaches `ob`'s own package. A leaf
+exports `class_W__up` (its `obj_of`) for direct calls. An override that returns a new
+object of its own class builds it with `class_R__pack_up up` and proves the trade with the
+ghost `class_R__unpack_up up`, so the leaf's vtable does not depend on its own functions.
+
+The callee rules are R9.25's, with two more:
+
+- an override's receiver, held at its base's model (R9.7), is unfolded for the lend, and
+  the trade folds it back;
+- a window may *re-lend* its own `[Lent]` field (`new Lens(source)`). The receiver stays
+  open, and the trade gives the field back and closes it. This is refused unless the
+  window owns nothing besides what it was lent.
+
+In the caller, `Pal.Restore(w, s)` eliminates the trade with `Pulse.Lib.CSharp.Lend.give_back`,
+which takes the window predicate explicitly, so nested windows restore in any order. The
+lender keeps its record index. A direct call on a leaf presents the receiver at its base
+view and closes the view at the give-back.
+
+PALCS0868 refuses a knot slot that is declared below the root, is nullable, declares
+`[Throws]` or is not `[Divergent]`, and a class between the root and a leaf that inherits
+one. Classes whose knots construct each other form a cycle between their vtables. This is
+not supported yet and is not diagnosed: F* reports the module cycle. The tests are `test/virtual_lending` (`Cell<T>`, `Box<T>`, a re-lending `Lens<T>`
+and the `ViewClients` `Dispatched`, `Direct` and `Nested` clients), and the
+`KnotNotDivergent`, `KnotIntermediate` and `RelendOwnsMore` cases in `test/diagnostics`. The
+Pulse study is `test/pulse_facts/VirtualLendFacts.fst`.
 
 ### 9.12 Status
 

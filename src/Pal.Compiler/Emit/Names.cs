@@ -199,6 +199,18 @@ public static class Names
     /// <summary>R9.26. The record of an abstract class's slots, parameterized by the representation.</summary>
     public static string ClassSlots(string name) => "class_" + name + "__slots";
     public static string ClassMkSlots(string name) => "class_" + name + "__mk_slots";
+    /// <summary>D4. A root's reference as the <c>dyn</c> it is, and the conversions between
+    /// its invariants and <c>Dispatch.root_inv</c>, which a slot returning the root names.</summary>
+    public static string ClassToDyn(string name) => "class_" + name + "__to_dyn";
+    public static string ClassToRootAt(string name) => "class_" + name + "__to_root_at";
+    public static string ClassOfRootAt(string name) => "class_" + name + "__of_root_at";
+    public static string ClassUpOf(string name) => "class_" + name + "__up";
+    public static string ClassPackUp(string name) => "class_" + name + "__pack_up";
+    public static string ClassUnpackUp(string name) => "class_" + name + "__unpack_up";
+    /// <summary>R9.27. The binder a knot slot's implementation gets its own class through.</summary>
+    public const string Up = "up";
+    public static string ClassToRoot(string name) => "class_" + name + "__to_root";
+    public static string ClassOfRoot(string name) => "class_" + name + "__of_root";
 
     /// <summary>R9.9. A vtable slot for a virtual method.</summary>
     public static string VtblSlot(string method) => "vfn_" + method;

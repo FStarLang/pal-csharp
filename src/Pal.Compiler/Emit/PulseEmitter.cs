@@ -500,6 +500,19 @@ public sealed class PulseEmitter(DiagnosticBag diagnostics)
                     new Provenance(Names.ClassObj(ab.Name), decl.Loc),
                     new Provenance(Names.ClassSlots(ab.Name), decl.Loc),
                     new Provenance(Names.ClassMkSlots(ab.Name), decl.Loc),
+                    // D4. A root with a slot returning the root.
+                    .. ab.BaseClass is null && Visible(ab).Any(HierarchyEmitter.IsKnot)
+                        ? new[]
+                        {
+                            new Provenance(Names.ClassToDyn(ab.Name), decl.Loc),
+                            new Provenance(Names.ClassToRootAt(ab.Name), decl.Loc),
+                            new Provenance(Names.ClassOfRootAt(ab.Name), decl.Loc),
+                            new Provenance(Names.ClassToRoot(ab.Name), decl.Loc),
+                            new Provenance(Names.ClassOfRoot(ab.Name), decl.Loc),
+                        }
+                        : [],
+                    .. ab.BaseClass is null ? Visible(ab).Where(HierarchyEmitter.IsKnot).Select(v =>
+                        new Provenance(Names.Dispatch(ab.Name, Names.Member(v.Name, v.DeclaringClass!)) + "_call", v.Loc)) : [],
                     new Provenance(Names.ClassType(ab.Name), decl.Loc),
                     new Provenance(Names.ClassAt(ab.Name), decl.Loc),
                     new Provenance(Names.ClassInv(ab.Name), decl.Loc),
@@ -514,6 +527,8 @@ public sealed class PulseEmitter(DiagnosticBag diagnostics)
                     new Provenance(Names.ClassElimAt(ab.Name), decl.Loc),
                     new Provenance(Names.ClassPack(ab.Name), decl.Loc),
                     new Provenance(Names.ClassUnpack(ab.Name), decl.Loc),
+                    new Provenance(Names.ClassPackUp(ab.Name), decl.Loc),
+                    new Provenance(Names.ClassUnpackUp(ab.Name), decl.Loc),
                     new Provenance(Names.ClassInvShare(ab.Name) + "_at", decl.Loc),
                     new Provenance(Names.ClassInvShare(ab.Name), decl.Loc),
                     new Provenance(Names.ClassInvGather(ab.Name) + "_at", decl.Loc),
@@ -688,7 +703,10 @@ public sealed class PulseEmitter(DiagnosticBag diagnostics)
                         new Provenance(Names.ClassVtblValue(leaf.Name), decl.Loc),
                         new Provenance(Names.ClassVtblValue(leaf.Name) + "_inv", decl.Loc),
                         new Provenance(Names.ClassVtblValue(leaf.Name) + "_slots", decl.Loc),
+                        .. Inherited(leaf, super).Where(v => HierarchyEmitter.IsKnot(v) && v.DeclaringClass == baseName)
+                            .Select(v => new Provenance(HierarchyEmitter.KnotWrapperName(leaf, v), v.Loc)),
                         new Provenance(Names.ClassObjOf(leaf.Name), decl.Loc),
+                        new Provenance(Names.ClassUpOf(leaf.Name), decl.Loc),
                         new Provenance(Names.UpcastToAt(leaf.Name, baseName), decl.Loc),
                         new Provenance(Names.DowncastFrom(leaf.Name, baseName), decl.Loc),
                         new Provenance(Names.DowncastFromGhost(leaf.Name, baseName), decl.Loc),

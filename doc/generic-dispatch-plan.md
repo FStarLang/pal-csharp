@@ -395,8 +395,13 @@ drops it, and the owner is given back. Negative cases are in `test/diagnostics`
 (`Lends*`, `RestoresWithoutLends`). A false `[Restores]` fails in the callee, and leaving it
 out makes the clients fail.
 
+Done since: a `virtual` lending method (`translation.md`, R9.27), by option 4 below. A
+`[Divergent]` slot returning its root is a `Dv`-guarded knot, which takes the receiver's own
+class as `up`. `test/virtual_lending` verifies a dispatched view, a direct call on the
+leaf, and a view of a view that re-lends its field.
+
 Still open for SortedSet's `GetViewBetween`:
-- a `virtual` lending method, which needs the trade in the slot contract;
+- a knot whose root is a concrete class (SortedSet), not an `abstract` one;
 - a window class whose base has a spatial invariant, or whose constructor chains to `base(…)`;
 - a window used as a temporary rather than a local;
 - more than one upcast edge.

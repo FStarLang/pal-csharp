@@ -144,6 +144,23 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
         // the vtable is `Dispatch.vt` of it: a slot can then name this hierarchy's object
         // record, `Dispatch.obj` of the same record, which a slot returning the base type
         // must (R9.26).
+        //
+        // R9.8. The reference type comes first, because it is all a slot returning the root
+        // needs of it (D4): what the result denotes is said through `to_dyn`, which is
+        // abstract to everyone else, and `Dispatch.root_inv_at`.
+        var knots = parent is null && slots.Any(IsKnot);
+        var selfType = tb.App(Names.ClassType(c.Name));
+        parts.Public($"{Names.ClassType(c.Name)}{tb.Explicit} : Type0",
+            $"let {Names.ClassType(c.Name)}{tb.Explicit} : Type0 = " +
+            (parent is null ? "Dn.dyn" : ParentType(c, Names.ClassType(parent.Name))));
+        if (knots)
+            parts.Public($"{Names.ClassToDyn(c.Name)}{tb.Implicit} (s: {selfType}) : Dn.dyn",
+                $"let {Names.ClassToDyn(c.Name)}{tb.Implicit} (s: {selfType}) : Dn.dyn = s");
+        if (parent is not null)
+            foreach (var v in inherited.Where(IsKnot))
+                diagnostics.Error("PALCS0868", c.Loc,
+                    $"`{c.Name}` inherits `{Member(v)}`, which returns its root class, and a class " +
+                    "between a root and a leaf does not fill such a slot yet (doc/divergence-plan.md D4).");
         var fields = slots.Select(v => (Names.VtblSlot(Member(v)), $"({SlotType(c, v)})")).ToList();
         // R9.11. R3.10d emits share and gather per class because their proofs recurse into
         // the class's own fields. Behind a dyn there is no structure to recurse into, so
@@ -212,6 +229,7 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
         // representation, and so what lets a leaf implement one vtable and get every
         // ancestor's for free.
         foreach (var v in slots.Where(v => !v.Throws.IsEmpty)) EmitInvoke(parts, c, v);
+        if (knots) foreach (var v in slots.Where(IsKnot)) EmitKnotCall(parts, c, v);
         if (parent is not null) EmitDerived(parts, c, parent, inherited);
 
         // R9.8/R9.17. F29 promotes the pair into `dyn`, which is `Type0` and therefore
@@ -220,9 +238,6 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
         // R9.18. An intermediate class's references *are* its parent's: an upcast changes
         // the invariant and never the value, so there is one reference type per hierarchy
         // and the dyn is made once, at the root.
-        parts.Public($"{Names.ClassType(c.Name)}{tb.Explicit} : Type0",
-            $"let {Names.ClassType(c.Name)}{tb.Explicit} : Type0 = " +
-            (parent is null ? "Dn.dyn" : ParentType(c, Names.ClassType(parent.Name))));
 
         // F34: named apart from the invariant so that a `fold` can be handed an explicit
         // witness for the existential. Private: it mentions nothing but is the shape of
@@ -383,6 +398,7 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
             "}");
 
         EmitShareGather(parts, c);
+        if (knots) EmitRootConversions(parts, c);
         foreach (var v in slots) EmitDispatch(parts, c, v);
 
         // R9.18. The two casts across this one inheritance edge. They are the *whole* of
@@ -390,7 +406,10 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
         // each of which is the two-level rule, and neither step knows about the other.
         if (parent is not null) EmitInnerCasts(parts, c, parent);
 
-        return (parts.Iface.ToString(), parts.Impl.ToString());
+        // R9.27. A knot's slot names this class's own type and invariant, and the shared
+        // renderers qualify those; F* reads a self-qualified name as a dependency cycle.
+        var selfRef = new System.Text.RegularExpressions.Regex($@"\b{Names.ClassModule(c.Name)}\.");
+        return (selfRef.Replace(parts.Iface.ToString(), ""), selfRef.Replace(parts.Impl.ToString(), ""));
     }
 
     /// <summary>
@@ -766,12 +785,153 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
     /// </summary>
     private string SlotType(IrClass c, IrMethod v)
     {
-        var plan = SlotPlan(c, v, "x", "impl", (p, m) => $"inv x {p} {m}");
+        var knot = c.BaseType is null && IsKnot(v) ? KnotOf(c, null) : null;
+        var plan = SlotPlan(c, v, "x", "impl", (p, m) => $"inv x {p} {m}", knot: knot);
         var binders = string.Join(" -> ", plan.Binders.Select(b => b.Substring(1, b.Length - 2)));
+        // R9.27. A knot slot is also handed its receiver's class (`Dispatch.same_class`).
+        if (knot is not null) binders = $"({Names.Up}: {UpType(c, null, "impl", "inv")}) -> " + binders;
         var result = plan.Raises is null ? Types.Render(v.ReturnType)
             : $"{Effects}.native_outcome exn ({Types.Render(v.ReturnType)})";
-        return $"{binders} ->\n           {Stt(v)} ({result}) ({plan.Requires})\n" +
-               $"                      ({OutcomePost(plan)})";
+        var stt = $"{Stt(v)} ({result}) ({plan.Requires})\n" +
+                  $"                      ({OutcomePost(plan)})";
+        // D4. The slot names the record it is a field of, under `exists*`: not strictly
+        // positive, so it is admitted only behind `Dv`, and the slot is divergent.
+        return $"{binders} ->\n           {(knot is null ? stt : $"Dv ({stt})")}";
+    }
+
+    /// <summary>
+    /// D4. Whether a slot returns its own root class. The root's object record is defined
+    /// by its slots, so such a slot is a recursive occurrence of the record (a knot).
+    /// </summary>
+    internal static bool IsKnot(IrMethod v) =>
+        v.ReturnType is IrClassType { Plain: false, Nullable: false } rt && rt.Name == v.DeclaringClass;
+
+    /// <summary>
+    /// R9.27. The type of a knot slot's <c>up</c>: making an object of the class whose
+    /// representation is <paramref name="impl"/> and invariant <paramref name="inv"/>.
+    /// </summary>
+    internal static string UpType(IrClass root, IrClass? from, string impl, string inv) =>
+        UpType(from is null ? TypeBinders.Of(root).App(Names.ClassSlots(root.Name))
+            : ParentType(from, Names.ClassSlots(root.Name)), impl, inv);
+
+    internal static string UpType(string slots, string impl, string inv) =>
+        $"{Dispatch}.same_class #_ #({slots}) {impl} {inv}";
+
+    internal static string KnotCallName(IrClass c, IrMethod v) => Names.Dispatch(c.Name, Member(v)) + "_call";
+
+    internal static string KnotWrapperName(IrClass leaf, IrMethod v) =>
+        Names.ClassVtblValue(leaf.Name) + "_" + Member(v);
+
+    /// <summary>
+    /// D4. A result of the root's type, as a slot owns it: through the root's object record
+    /// and <c>Dispatch.root_inv_at</c>, written in <paramref name="from"/>'s module (the
+    /// root's own when null).
+    /// </summary>
+    private static MethodPlan.KnotResult KnotOf(IrClass root, IrClass? from)
+    {
+        var slotsApp = from is null ? TypeBinders.Of(root).App(Names.ClassSlots(root.Name))
+            : ParentType(from, Names.ClassSlots(root.Name));
+        var toDyn = from is null ? Names.ClassToDyn(root.Name)
+            : $"{Names.ClassModule(root.Name)}.{Names.ClassToDyn(root.Name)}";
+        return new(root.Name, $"{Dispatch}.obj ({slotsApp})",
+            (r, o, m) => $"{Dispatch}.root_inv_at #_ #({slotsApp}) ({toDyn} {r}) {o} 1.0R {m}",
+            (r, m) => $"{Dispatch}.root_inv #_ #({slotsApp}) ({toDyn} {r}) 1.0R {m}");
+    }
+
+    /// <summary>
+    /// D4. Calling a knot slot. Its field is a <c>Dv</c> arrow, which a Pulse body cannot
+    /// apply; <c>hide_div</c> makes the application the <c>stt_div</c> computation it is.
+    /// </summary>
+    private void EmitKnotCall(Parts parts, IrClass c, IrMethod v)
+    {
+        var tb = TypeBinders.Of(c);
+        var plan = SlotPlan(c, v, "x", "qp.impl", (p, m) => $"qp.inv x {p} {m}", knot: KnotOf(c, null));
+        var args = string.Concat(Value(v).Select(p => " " + Names.Local(p.Name)));
+        parts.Private($"let {KnotCallName(c, v)}{tb.Explicit} (qp: {tb.App(Names.ClassVtbl(c.Name))})" +
+            $" ({Names.Up}: {UpType(c, null, "qp.impl", "qp.inv")})" +
+            $" {string.Join(" ", plan.Binders)}\n" +
+            $"  : stt_div ({Types.Render(v.ReturnType)}) ({plan.Requires}) ({OutcomePost(plan)}) =\n" +
+            $"  hide_div (fun () -> qp.tbl.{Names.VtblSlot(Member(v))} {Names.Up} x{args}{GhostArguments(plan)})");
+    }
+
+    /// <summary>
+    /// D4. The root's invariants and <c>Dispatch.root_inv</c> are the same resource, the
+    /// one named through the reference and the other through its <c>dyn</c>. A leaf filling
+    /// a knot slot converts its result one way, and dispatch converts it back.
+    /// </summary>
+    private void EmitRootConversions(Parts parts, IrClass c)
+    {
+        var tb = TypeBinders.Of(c);
+        var model = tb.App(Names.ClassModel(c.Name));
+        var self = tb.App(Names.ClassType(c.Name));
+        var obj = tb.App(Names.ClassObj(c.Name));
+        var at = Names.ClassAt(c.Name);
+        var invAt = Names.ClassInvAt(c.Name);
+        var inv = Names.ClassInv(c.Name);
+        var knot = KnotOf(c, null);
+        var rootAt = knot.InvAt("s", Obj, Model).Replace(" 1.0R ", $" {Perm} ");
+        var root = knot.Inv("s", Model).Replace(" 1.0R ", $" {Perm} ");
+        var raw = $"(reveal {Obj}).pkg.inv (reveal {Obj}).rep {Perm} {Model}";
+        var binders = $" (#{Perm}: perm) (#{Model}: erased {model})";
+        parts.Code(
+            $"ghost fn {Names.ClassToRootAt(c.Name)}{tb.Implicit} (s: {self}) ({Obj}: erased {obj}){binders}\n" +
+            $"  requires {invAt} s {Obj} {Perm} {Model}\n" +
+            $"  ensures  {rootAt}",
+            "{\n" +
+            $"  unfold ({invAt} s {Obj} {Perm} {Model});\n" +
+            $"  rewrite ({at} {Obj} {Perm} {Model}) as ({raw});\n" +
+            $"  fold ({rootAt});\n" +
+            "}");
+        parts.Code(
+            $"ghost fn {Names.ClassOfRootAt(c.Name)}{tb.Implicit} (s: {self}) ({Obj}: erased {obj}){binders}\n" +
+            $"  requires {rootAt}\n" +
+            $"  ensures  {invAt} s {Obj} {Perm} {Model}",
+            "{\n" +
+            $"  unfold ({rootAt});\n" +
+            $"  rewrite ({raw}) as ({at} {Obj} {Perm} {Model});\n" +
+            $"  fold ({invAt} s {Obj} {Perm} {Model});\n" +
+            "}");
+        parts.Code(
+            $"ghost fn {Names.ClassToRoot(c.Name)}{tb.Implicit} (s: {self}){binders}\n" +
+            $"  requires {inv} s #{Perm} {Model}\n" +
+            $"  ensures  {root}",
+            "{\n" +
+            $"  {Names.ClassIndex(c.Name)} s #{Perm} #{Model};\n" +
+            $"  with {Obj}. assert ({invAt} s (hide {Obj}) {Perm} {Model});\n" +
+            $"  {Names.ClassToRootAt(c.Name)} s (hide {Obj}) #{Perm} #{Model};\n" +
+            $"  fold ({root});\n" +
+            "}");
+        parts.Code(
+            $"ghost fn {Names.ClassOfRoot(c.Name)}{tb.Implicit} (s: {self}){binders}\n" +
+            $"  requires {root}\n" +
+            $"  ensures  {inv} s #{Perm} {Model}",
+            "{\n" +
+            $"  unfold ({root});\n" +
+            $"  with {Obj}. assert ({knot.InvAt("s", $"(hide {Obj})", Model).Replace(" 1.0R ", $" {Perm} ")});\n" +
+            $"  {Names.ClassOfRootAt(c.Name)} s (hide {Obj}) #{Perm} #{Model};\n" +
+            $"  {Names.ClassForgetImpl(c.Name)} s (hide {Obj}) #{Perm} #{Model};\n" +
+            "}");
+        // R9.27. An object of a class known only by its `up`, as a knot slot's body builds
+        // one of its own class: the same `pack` and `elim_at` a vtable's own conversion
+        // uses, with the object record `up` makes in place of the vtable's.
+        var upBinders = $" (#i: Type0) (#iv: i -> perm -> {model} -> slprop) ({Names.Up}: {UpType(c, null, "i", "iv")}) ";
+        parts.Code(
+            $"fn {Names.ClassPackUp(c.Name)}{tb.Implicit}{upBinders}(x: i){binders}\n" +
+            $"  requires iv x {Perm} {Model}\n" +
+            $"  returns  s: {self}\n" +
+            $"  ensures  {invAt} s (hide ({Names.Up} x)) {Perm} {Model}",
+            "{\n" +
+            $"  rewrite (iv x {Perm} {Model}) as (({Names.Up} x).pkg.inv ({Names.Up} x).rep {Perm} {Model});\n" +
+            $"  {Names.ClassPack(c.Name)} ({Names.Up} x) #{Perm} #{Model}\n" +
+            "}");
+        parts.Code(
+            $"ghost fn {Names.ClassUnpackUp(c.Name)}{tb.Implicit}{upBinders}(s: {self}) (x: i){binders}\n" +
+            $"  requires {invAt} s (hide ({Names.Up} x)) {Perm} {Model}\n" +
+            $"  ensures  iv x {Perm} {Model}",
+            "{\n" +
+            $"  {Names.ClassElimAt(c.Name)} s (hide ({Names.Up} x)) #{Perm} #{Model};\n" +
+            $"  rewrite (({Names.Up} x).pkg.inv ({Names.Up} x).rep {Perm} {Model}) as (iv x {Perm} {Model});\n" +
+            "}");
     }
 
     /// <summary>R9.12. The dispatching wrapper, at the index and then plain (R9.10).</summary>
@@ -785,8 +945,10 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
         var invAt = Names.ClassInvAt(c.Name);
         var inv = Names.ClassInv(c.Name);
         var moves = !v.IsReadOnly;
-        var perm = moves ? Full : Perm;
+        // R9.25. A lent receiver is lent whole.
+        var perm = moves || v.LendsThis ? Full : Perm;
         var args = string.Concat(Value(v).Select(p => " " + Names.Local(p.Name)));
+        var knot = c.BaseType is null && IsKnot(v);
         var indexed = SlotPlan(c, v, "s", self, (p, m) => $"{invAt} s {Obj} {p} {m}");
         var plain = SlotPlan(c, v, "s", self, (p, m) => $"{inv} s #{p} {m}");
         var ghosts = GhostArguments(indexed);
@@ -823,10 +985,34 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
         // unit from a `fold` -- ill-typed F* with `0 error(s)`, and reachable from the
         // subset §9 already shipped.
         var returnsValue = v.ReturnType is not IrPrim { Kind: PrimKind.Void };
-        var call = indexed.Raises is null ? $"f ob.rep{args}{ghosts}"
+        var call = knot ? $"{KnotCallName(c, v)}{tb.Arguments} ob.pkg ({Dispatch}.sibling ob) ob.rep{args}{ghosts}"
+            : indexed.Raises is null ? $"f ob.rep{args}{ghosts}"
             : $"invoke ob.pkg ob.rep{args}{ghosts}";
+        if (knot) body.Replace($"  let f = ob.pkg.tbl.{Names.VtblSlot(Member(v))};\n", "");
         var cleanup = new StringBuilder();
-        if (moves)
+        if (knot && v.LendsThis)
+        {
+            // D4. The slot's window is the root's invariant read through the `dyn`, and its
+            // trade gives back the record's own invariant; dispatch states both at the
+            // reference, so each is converted, the trade under its quantifier.
+            var raw = SlotPlan(c, v, "x", "qp.impl", (p, m) => $"ob.pkg.inv ob.rep {p} {m}", knot: KnotOf(c, null));
+            var index = $"(hide {Names.Alt(Obj)})";
+            cleanup.AppendLine($"  with {Names.Alt(Obj)} w. assert ({raw.LentWindowAt!("v", index).Replace(MethodPlan.LentWindow, "w")});");
+            cleanup.AppendLine($"  {Names.ClassOfRootAt(c.Name)} v {index};");
+            cleanup.AppendLine($"  intro {indexed.LentTrade!("v", index)}");
+            cleanup.AppendLine($"    #({raw.LentTrade!("v", index)} ** pure ({Names.ClassIs(c.Name)} s ob /\\ ob == reveal {Obj}))");
+            cleanup.AppendLine($"    fn _ {MethodPlan.LentWindow} {{");
+            cleanup.AppendLine($"      Pulse.Lib.Forall.elim_forall #_ #(fun ({MethodPlan.LentWindow}: {raw.LentWindowModel}) ->" +
+                               $" Pulse.Lib.Trade.trade ({raw.LentWindowAt("v", index)}) {raw.LentBack}) {MethodPlan.LentWindow};");
+            cleanup.AppendLine($"      {Names.ClassToRootAt(c.Name)} v {index};");
+            cleanup.AppendLine($"      Pulse.Lib.Trade.elim_trade ({raw.LentWindowAt("v", index)}) {raw.LentBack};");
+            cleanup.AppendLine($"      with lo. assert (ob.pkg.inv ob.rep 1.0R lo);");
+            cleanup.AppendLine($"      fold ({at} ob 1.0R lo);");
+            cleanup.AppendLine($"      rewrite ({at} ob 1.0R lo) as ({at} {Obj} 1.0R lo);");
+            cleanup.AppendLine($"      fold ({invAt} s {Obj} 1.0R lo);");
+            cleanup.AppendLine("    };");
+        }
+        else if (moves)
         {
             cleanup.AppendLine($"  with {PostModel}. assert (ob.pkg.inv ob.rep {perm} {PostModel});");
             cleanup.AppendLine($"  fold ({at} ob {perm} {PostModel});");
@@ -839,6 +1025,8 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
             cleanup.AppendLine($"  rewrite ({at} ob {perm} {Model}) as ({at} {Obj} {perm} {Model});");
             cleanup.AppendLine($"  fold ({invAt} s {Obj} {perm} {Model});");
         }
+        // D4. An owned result of the root's type comes back through its `dyn`.
+        if (knot && !v.LendsThis) cleanup.AppendLine($"  {Names.ClassOfRoot(c.Name)} v;");
         body.Append(CallAndRestore(call, cleanup.ToString(), returnsValue, indexed.Raises is not null));
         body.Append("}");
         parts.Code(sb.ToString(), "\n" + body);
@@ -875,7 +1063,23 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
         // R9.12b once more: forgetting is ghost and returns unit, so a value the indexed
         // form produced has to be carried across it in both branches.
         var cleanup2 = new StringBuilder();
-        if (moves)
+        if (knot && v.LendsThis)
+        {
+            // D4. The indexed form gives the receiver back at its record; this one forgets
+            // the record, under the trade's quantifier.
+            var index = $"(hide {Names.Alt(Obj)})";
+            cleanup2.AppendLine($"  with {Names.Alt(Obj)} w. assert ({indexed.LentWindowAt!("v", index).Replace(MethodPlan.LentWindow, "w")});");
+            cleanup2.AppendLine($"  intro {plain.LentTrade!("v", index)}");
+            cleanup2.AppendLine($"    #({indexed.LentTrade!("v", index)})");
+            cleanup2.AppendLine($"    fn _ {MethodPlan.LentWindow} {{");
+            cleanup2.AppendLine($"      Pulse.Lib.Forall.elim_forall #_ #(fun ({MethodPlan.LentWindow}: {indexed.LentWindowModel}) ->" +
+                                $" Pulse.Lib.Trade.trade ({indexed.LentWindowAt("v", index)}) {indexed.LentBack}) {MethodPlan.LentWindow};");
+            cleanup2.AppendLine($"      Pulse.Lib.Trade.elim_trade ({indexed.LentWindowAt("v", index)}) {indexed.LentBack};");
+            cleanup2.AppendLine($"      with lo. assert ({invAt} s (hide {Obj}) 1.0R lo);");
+            cleanup2.AppendLine($"      {Names.ClassForgetImpl(c.Name)} s (hide {Obj}) #1.0R #lo;");
+            cleanup2.AppendLine("    };");
+        }
+        else if (moves)
         {
             cleanup2.AppendLine($"  with {PostModel}. assert ({invAt} s (hide {Obj}) {perm} {PostModel});");
             cleanup2.AppendLine($"  {Names.ClassForgetImpl(c.Name)} s (hide {Obj}) #{perm} #{PostModel};");
@@ -1033,6 +1237,44 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
         var vtbl = new StringBuilder();
         vtbl.AppendLine($"unfold let {vName}_inv{tb.Explicit}{defaultBinders} : {self} -> perm -> {pModel} -> slprop =");
         vtbl.AppendLine($"  fun (x: {self}) ({Perm}: perm) ({Model}: {pModel}) -> {asBase} x #{Perm} {Model}");
+        // R9.27. A knot slot's `up` makes objects of this class.
+        var upBinder = $"({Names.Up}: {UpType(parent, c, self, Ref(vName + "_inv"))})";
+        // D4. A knot slot owns its result through the root's record; the override owns it
+        // at the root's invariant, so a wrapper converts, the restore trade under its
+        // quantifier.
+        foreach (var v in virtuals.Where(v => IsKnot(v) && v.DeclaringClass == parent.Name))
+        {
+            var o = overrides.FirstOrDefault(m => Member(m) == Member(v));
+            if (o is null) continue;
+            var own = SlotPlan(parent, v, "x", self, (p, m) => $"{asBase} x #{p} {m}", c);
+            var knot = SlotPlan(parent, v, "x", self, (p, m) => $"{asBase} x #{p} {m}", c, KnotOf(parent, c));
+            var pass = string.Concat(Value(v).Select(p => " " + Names.Local(p.Name)));
+            var index = $"(hide {Names.Alt(Obj)})";
+            vtbl.AppendLine($"divergent fn {KnotWrapperName(c, v)}{tb.Explicit}{defaultBinders} {upBinder} {string.Join(" ", knot.Binders)}");
+            vtbl.AppendLine($"  requires {knot.Requires}");
+            vtbl.AppendLine($"  returns {Ret}: {Types.Render(v.ReturnType)}");
+            vtbl.AppendLine($"  ensures  {knot.Ensures}");
+            vtbl.AppendLine("{");
+            vtbl.AppendLine($"  let r = {Names.FunctionModule(o.Name)}.{Names.Function(o.Name)}{tb.Arguments} {Names.Up} x{pass}{GhostArguments(own)};");
+            if (v.LendsThis)
+            {
+                var invAtR = $"{pMod}.{Names.ClassInvAt(parent.Name)} r {index} 1.0R w";
+                vtbl.AppendLine($"  with {Names.Alt(Obj)} w. assert ({invAtR});");
+                vtbl.AppendLine($"  {pMod}.{Names.ClassToRootAt(parent.Name)} r {index};");
+                vtbl.AppendLine($"  intro {knot.LentTrade!("r", index)}");
+                vtbl.AppendLine($"    #({own.LentTrade!("r", index)})");
+                vtbl.AppendLine($"    fn _ {MethodPlan.LentWindow} {{");
+                vtbl.AppendLine($"      Pulse.Lib.Forall.elim_forall #_ #(fun ({MethodPlan.LentWindow}: {own.LentWindowModel}) ->" +
+                                $" Pulse.Lib.Trade.trade ({own.LentWindowAt!("r", index)}) {own.LentBack}) {MethodPlan.LentWindow};");
+                vtbl.AppendLine($"      {pMod}.{Names.ClassOfRootAt(parent.Name)} r {index};");
+                vtbl.AppendLine($"      Pulse.Lib.Trade.elim_trade ({own.LentWindowAt("r", index)}) {own.LentBack};");
+                vtbl.AppendLine("    };");
+            }
+            else vtbl.AppendLine($"  {pMod}.{Names.ClassToRoot(parent.Name)} r;");
+            vtbl.AppendLine("  r");
+            vtbl.AppendLine("}");
+            vtbl.AppendLine();
+        }
         vtbl.AppendLine($"let {vName}_slots{tb.Explicit}{defaultBinders} :" +
                         $" {ParentType(c, Names.ClassSlots(parent.Name))} {self} {Ref(vName + "_inv")} =");
         vtbl.AppendLine($"  {ParentType(c, Names.ClassMkSlots(parent.Name))} {self} {Ref(vName + "_inv")}");
@@ -1043,7 +1285,13 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
             var plan = SlotPlan(parent, v, "x", self,
                 (p, m) => $"{asBase} x #{p} {m}", c);
             var pass = string.Concat(Value(v).Select(p => " " + Names.Local(p.Name)));
-            vtbl.AppendLine($"  (fun {string.Join(" ", plan.Binders)} ->");
+            var isKnot = IsKnot(v) && v.DeclaringClass == parent.Name;
+            vtbl.AppendLine($"  (fun {(isKnot ? upBinder + " " : "")}{string.Join(" ", plan.Binders)} ->");
+            if (isKnot)
+            {
+                vtbl.AppendLine($"    {Ref(KnotWrapperName(c, v))} {Names.Up} x{pass}{GhostArguments(plan)})");
+                continue;
+            }
             // D2. A total override fills a divergent slot through `lift_stt_div`.
             var lift = v.Divergent && !o.Divergent;
             vtbl.AppendLine($"    {(lift ? "lift_stt_div (" : "")}{Names.FunctionModule(o.Name)}.{Names.Function(o.Name)}" +
@@ -1068,6 +1316,15 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
         parts.Public($"{Names.ClassObjOf(c.Name)}{tb.Implicit}{defaultBinders} (x: {self}) : {pObj}",
             $"let {Names.ClassObjOf(c.Name)}{tb.Implicit}{defaultBinders} (x: {self}) : {pObj} =\n" +
             $"  {{ pkg = {table}; rep = x; sub = Dn.mkdyn () }}");
+        // R9.27. What a caller naming a knot override directly hands it as `up`.
+        if (virtuals.Any(v => IsKnot(v) && v.DeclaringClass == parent.Name))
+        {
+            var upT = UpType(parent, c, self, $"(fun x p m -> {asBase} x #p m)");
+            parts.Public($"{Names.ClassUpOf(c.Name)}{tb.Implicit}{defaultBinders} : {upT}",
+                $"let {Names.ClassUpOf(c.Name)}{tb.Implicit}{defaultBinders} : {upT} =\n" +
+                $"  fun y -> assert_norm (({Names.ClassObjOf(c.Name)} y).pkg.inv ({Names.ClassObjOf(c.Name)} y).rep ==\n" +
+                $"    (fun x p m -> {asBase} x #p m) y); {Names.ClassObjOf(c.Name)} y");
+        }
 
         var pInvAt = $"{pMod}.{Names.ClassInvAt(parent.Name)}";
 
@@ -1311,6 +1568,21 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
                 "and owned object references (doc/translation.md R40.9-R40.11).");
             return false;
         }
+        if (v.ReturnType is IrClassType { Plain: false } own && own.Name == c.Name)
+        {
+            // D4. A slot returning its own class is a knot in the root's object record.
+            string? why =
+                c.BaseType is not null ? "only the root of a hierarchy declares one" :
+                own.Nullable ? "its result must not be nullable" :
+                !v.Throws.IsEmpty ? "it must not declare `[Throws]`" :
+                !v.Divergent ? "the slot names the record it belongs to, which is admitted only " +
+                               "as a divergent computation, so it must be `[Divergent]`" : null;
+            if (why is null) return true;
+            diagnostics.Error("PALCS0868", v.Loc,
+                $"`{c.Name}.{Member(v)}` returns `{c.Name}` from a virtual slot, and {why} " +
+                "(doc/divergence-plan.md D4).");
+            return false;
+        }
         if (v.ReturnType is IrPrim or IrTypeParamType or IrClassType { Plain: false } ||
             v.ReturnType is IrArrayType array && ValueType(array.Element)) return true;
         diagnostics.Error("PALCS0545", v.Loc,
@@ -1352,7 +1624,7 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
     /// </param>
     private MethodPlan SlotPlan(
         IrClass c, IrMethod v, string binder, string valueType,
-        Func<string, string, string> owns, IrClass? module = null)
+        Func<string, string, string> owns, IrClass? module = null, MethodPlan.KnotResult? knot = null)
     {
         var type = module?.BaseType is { } inherited && inherited.Name == c.Name
             ? inherited : IrHierarchy.Self(c);
@@ -1370,7 +1642,7 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
         };
         return new MethodPlan(signature, spec, diagnostics,
             receiverContract: new MethodPlan.ReceiverContract(
-                binder, valueType, modelType, type, Model, Perm, (module ?? c).Name, owns));
+                binder, valueType, modelType, type, Model, Perm, (module ?? c).Name, owns, knot));
     }
 
     private static string GhostArguments(MethodPlan plan, string model = Model) =>

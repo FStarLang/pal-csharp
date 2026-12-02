@@ -384,7 +384,7 @@ public static partial class FrontendPass
                 hierarchy.View(IrHierarchy.Self(owner), declaring.Name) is { } instance)
                 v = new ContractSubstitution(TypeSubstitution.Bind(declaring, instance)).Signature(v);
 
-            if (o.Requires.Length + o.Ensures.Length + o.Preserves.Length + o.Throws.Length > 0)
+            if (o.Requires.Length + o.Ensures.Length + o.Preserves.Length + o.Throws.Length + o.Restores.Length > 0)
             {
                 diagnostics.Error("PALCS0544", o.Loc,
                     $"`{o.Name}` overrides `{v.Name}` and carries its own contract. A virtual " +
@@ -416,6 +416,9 @@ public static partial class FrontendPass
                 Throws = v.Throws,
                 UnconditionalEnsures = v.UnconditionalEnsures,
                 IsReadOnly = v.IsReadOnly,
+                // D4. Lending is part of the slot's contract, and an override fills that slot.
+                LendsThis = v.LendsThis,
+                Restores = v.Restores,
             };
         }
     }
@@ -2361,7 +2364,13 @@ public static partial class FrontendPass
         string? why =
             Declarations.StringArgument(lends) != "this" ? "the only owner a method can lend is `\"this\"`" :
             symbol.IsStatic || symbol.MethodKind != MethodKind.Ordinary ? "only an ordinary instance method lends its receiver" :
-            symbol.IsAbstract || symbol.IsVirtual || symbol.IsOverride ? "a method that is dispatched to does not lend its receiver yet" :
+            // D4. A dispatched method lends to a window of its own hierarchy, which its slot
+            // can name only at the root, through the record the root's object is.
+            symbol.IsOverride ? "an override lends exactly as the method it overrides, which says so" :
+            (symbol.IsAbstract || symbol.IsVirtual) &&
+            (!SymbolEqualityComparer.Default.Equals(symbol.ReturnType, symbol.ContainingType) ||
+             symbol.ContainingType.BaseType is { SpecialType: not SpecialType.System_Object })
+                ? "a method that is dispatched to lends its receiver only to a result of its own type, declared at the root of its hierarchy" :
             symbol.ReturnType is not INamedTypeSymbol { TypeKind: TypeKind.Class } || known.MapType(symbol.ReturnType) is not IrClassType { Plain: false }
                 ? "the result must be an object the caller owns" : null;
         if (why is null) return true;

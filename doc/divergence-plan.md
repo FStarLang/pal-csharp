@@ -100,6 +100,7 @@ are unchanged.
   says why it stays total.
 
 **D4. Virtual lending (generic-dispatch-plan M4).**
+* Done (option 4): `translation.md` R9.27, `test/virtual_lending`.
 * Until positive `stt` is available upstream, use the `Dv`-guarded knot (option 4,
   `VirtualLendFacts.fst`). Its elimination is `hide_div`, so the views are divergent
   members (D2), and only code that dispatches through them is divergent.

@@ -16,7 +16,27 @@ public sealed class MethodPlan
     public sealed record ReceiverContract(
         string Binder, string ValueType, string ModelType, IrClassType ModelView,
         string PreModel, string Permission, string DefiningClass,
-        Func<string, string, string> Owns);
+        Func<string, string, string> Owns, KnotResult? Knot = null);
+
+    /// <summary>
+    /// D4. How a vtable slot owns a result of its own hierarchy's root type. The slot is
+    /// part of the record that defines the root's object, so it cannot name the root's
+    /// invariant; it names the object record and <c>Dispatch.root_inv_at</c> instead.
+    /// </summary>
+    /// <param name="Root">The root class whose results this applies to.</param>
+    /// <param name="ObjType">The object record type, written in terms of the slots record.</param>
+    /// <param name="InvAt">The indexed ownership of reference, record, model.</param>
+    /// <param name="Inv">The plain ownership of reference, model.</param>
+    /// <summary>
+    /// R9.27. Whether <paramref name="method"/> overrides a slot returning its own root
+    /// class (D4's knot), and so takes the receiver's class as <c>up</c>.
+    /// </summary>
+    internal static bool IsKnotOverride(IrMethod method) =>
+        method.Overrides is { } b && method.ReturnType is IrClassType { Plain: false, Nullable: false } rt && rt.Name == b;
+
+    public sealed record KnotResult(
+        string Root, string ObjType,
+        Func<string, string, string, string> InvAt, Func<string, string, string> Inv);
 
     /// <summary>
     /// R4.9c and R4.12b. Whether an object parameter's invariant moves into the callee.
@@ -603,6 +623,9 @@ public sealed class MethodPlan
                         ? $"{Names.ClassModule(klass.Name)}.{Names.ClassInv(klass.Name)}"
                         : $"{Names.ClassModule(klass.Name)}.{Names.ClassAsBase(klass.Name, view)}";
 
+                    // R9.27. An override filling a knot slot is handed its receiver's class.
+                    if (p.Name == Names.This && receiver is null && IsKnotOverride(method))
+                        binders.Add($"({Names.Up}: {HierarchyEmitter.UpType(Types.Applied($"{Names.ClassModule(view)}.{Names.ClassSlots(view)}", seen.TypeArguments), Types.Render(p.Type), $"(fun x p m -> {inv} x #p m)")})");
                     binders.Add($"({name}: {receiver?.ValueType ?? Types.Render(p.Type)})");
                     ghostBinders.Add($"(#{preModel}: erased ({modelType}))");
 
@@ -875,6 +898,7 @@ public sealed class MethodPlan
             // R10.2. A method may return `C?`, and then what it owns is the nullable
             // invariant at full permission — the same conjunct R10.3a derives the non-null
             // one from. Nothing else about returning an object changes.
+            var knot = receiverContract?.Knot is { } kr && kr.Root == built.Name && !built.Nullable ? kr : null;
             if (method.LendsThis && lentOwner is not null && !built.Nullable)
             {
                 // R9.25. The window is held at its object record, and the receiver comes
@@ -886,20 +910,24 @@ public sealed class MethodPlan
                 var restoreScope = new SpecScope(post) { ResultTerm = LentWindow };
                 restoreScope.Bind(Names.This, new Term(LentOwner, TermKind.Math, lentOwnerView));
                 var restores = method.Restores.Select(e => _spec.AsProp(_spec.Emit(e, restoreScope))).ToImmutableArray();
-                string At(string m) => $"{mod}.{Names.ClassInvAt(built.Name)} {Names.Result} (hide {obj}) 1.0R {m}";
+                string AtOf(string r, string index, string m) => knot is not null ? knot.InvAt(r, index, m)
+                    : $"{mod}.{Names.ClassInvAt(built.Name)} {r} {index} 1.0R {m}";
+                string At(string m) => AtOf(Names.Result, $"(hide {obj})", m);
                 postResources.Add(At(resultModel));
                 var lentBack = lentOwner(LentOwner);
                 var ownerModel = lentOwnerModel!;
                 postResources.Add(RestoreTrade(At(LentWindow), windowModel, lentBack, ownerModel, restores));
                 LentTrade = (window, index) => RestoreTrade(
-                    $"{mod}.{Names.ClassInvAt(built.Name)} {window} {index} 1.0R {LentWindow}",
-                    windowModel, lentBack, ownerModel, restores);
-                postExistentials.Add($"({obj}: {Types.Applied($"{mod}.{Names.ClassObj(built.Name)}", built.TypeArguments)})");
+                    AtOf(window, index, LentWindow), windowModel, lentBack, ownerModel, restores);
+                LentWindowAt = (window, index) => AtOf(window, index, LentWindow);
+                LentWindowModel = windowModel;
+                LentBack = RestoreBack(lentBack, ownerModel, restores);
+                postExistentials.Add($"({obj}: {knot?.ObjType ?? Types.Applied($"{mod}.{Names.ClassObj(built.Name)}", built.TypeArguments)})");
                 postExistentials.Add(resultModel);
             }
             else
             {
-                postResources.Add(
+                postResources.Add(knot is not null ? knot.Inv(Names.Result, resultModel) :
                     PulseEmitter.SubInvApp(built, Names.Result, "1.0R", resultModel));
                 postExistentials.Add(resultModel);
             }
@@ -1024,12 +1052,21 @@ public sealed class MethodPlan
     /// the receiver a lending method lent, recovered from the window at any model.
     /// </summary>
     public static string RestoreTrade(string window, string windowModel, string owner, string ownerModel,
-        ImmutableArray<string> restores)
+        ImmutableArray<string> restores) =>
+        $"(forall* ({LentWindow}: {windowModel}). Pulse.Lib.Trade.trade ({window}) " +
+        $"{RestoreBack(owner, ownerModel, restores)})";
+
+    private static string RestoreBack(string owner, string ownerModel, ImmutableArray<string> restores)
     {
         var back = restores.IsEmpty ? owner : $"{owner} ** pure ({SpecEmitter.Conjunction(restores)})";
-        return $"(forall* ({LentWindow}: {windowModel}). Pulse.Lib.Trade.trade ({window}) " +
-               $"(exists* ({LentOwner}: {ownerModel}). {back}))";
+        return $"(exists* ({LentOwner}: {ownerModel}). {back})";
     }
+
+    /// <summary>D4. The pieces of <see cref="LentTrade"/>: the window held at its record, at
+    /// <see cref="LentWindow"/>, the window's model type, and what the trade gives back.</summary>
+    public Func<string, string, string>? LentWindowAt { get; }
+    public string? LentWindowModel { get; }
+    public string? LentBack { get; }
 
     /// <summary>R27.37. The scope key of the model of a returned struct's owned field.</summary>
     public static string OwnedResultKey(string field) => "$result." + field;
