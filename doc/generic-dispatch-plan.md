@@ -427,8 +427,33 @@ every definition tried so far mentions `owns` again. Options:
    correctness only. `Dv (stt …)` also passes positivity, but a terminating `fn` cannot
    call it, as the expected failure `view_total` shows. Only slots whose contracts
    mention their own hierarchy's objects need this. Today that is `GetViewBetween`.
-   Option 4 is preferred, pending agreement that those methods and their callers may
-   be partially correct.
+   Option 4 is the fallback. Its partiality spreads to every transitive caller.
+5. Make `stt` strictly positive upstream (preferred;
+   `test/pulse_facts/upstream/`). Mark `stt`'s and `stt_div`'s result type and
+   postcondition `[@@@strictly_positive]` in `PulseCore.InstantiatedSemantics` and
+   `Pulse.Lib.Core`. This is a two-line interface patch. F* checks the annotation
+   against the definitions, so it is not trusted. A false annotation is rejected with
+   Error 3, and the patched modules re-verify with full SMT. The underlying
+   definition is `unit -> Dv (m …)`, so the check passes through F*'s existing `Dv`
+   rule. It adds no assumption beyond the one option 4 already relies on.
+
+   With the patch, an object type may occur in a slot's result and post. The post may
+   inspect the returned object only by `match`: projectors and helper functions take the
+   table as a non-positive argument. The object type may still not occur in a
+   precondition or an argument, or negatively. `TotalVirtualLendFacts.fst` checks all
+   of these cases. To avoid a self-referential table, a slot returns either `Same`, a
+   value of the receiver's own class whose table the dispatcher reattaches, or
+   `Other`, any object. Tables are then ordinary values, dispatch and dispatch on the
+   returned object are terminating `fn`s, and a client verifies. `check.sh` checks the
+   study against the patched Pulse and confirms that today's Pulse rejects it.
+
+   Remaining design work:
+   - classes whose views return each other need their tables bundled per strongly
+     connected component;
+   - the patch must be accepted upstream.
+
+   Caveat: with `--admit_smt_queries true`, F* 2026.10.25 accepts non-positive
+   inductives. Never test positivity in that mode.
 
 ### M5. Migrate SortedSet's receiver hierarchy and contracts
 

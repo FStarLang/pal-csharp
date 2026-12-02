@@ -1,0 +1,34 @@
+--- a/pulse/lib/core/PulseCore.InstantiatedSemantics.fsti	2026-11-01 05:47:03.913514484 +0000
++++ b/pulse/lib/core/PulseCore.InstantiatedSemantics.fsti	2026-12-02 01:07:37.878603024 +0000
+@@ -71,9 +71,9 @@
+     (_:squash (forall x. slprop_equiv (p x) (q x)))
+ : slprop_equiv (op_exists_Star p) (op_exists_Star q)
+ 
+-val stt (a:Type u#a) 
++val stt ([@@@strictly_positive] a:Type u#a) 
+         (pre:slprop)
+-        (post:a -> slprop)
++        ([@@@strictly_positive] post:a -> slprop)
+ : Type0
+ 
+ val return (#a:Type u#a) (x:a) (p:a -> slprop)
+--- a/pulse/lib/common/Pulse.Lib.Core.fsti	2026-11-01 05:47:03.912167489 +0000
++++ b/pulse/lib/common/Pulse.Lib.Core.fsti	2026-12-02 01:07:37.880457995 +0000
+@@ -217,7 +217,7 @@
+ //  such that the final state satisfies `post x
+ ////////////////////////////////////////////////////////////////////
+ [@@extract_as_impure_effect]
+-val stt (a:Type u#a) (pre:slprop) (post:a -> slprop) : Type0
++val stt ([@@@strictly_positive] a:Type u#a) (pre:slprop) ([@@@strictly_positive] post:a -> slprop) : Type0
+ 
+ val return_stt_noeq
+     (#a:Type u#a)
+@@ -268,7 +268,7 @@
+ //  surface syntax `divergent fn` produces `stt_div`.
+ ////////////////////////////////////////////////////////////////////
+ [@@extract_as_impure_effect]
+-val stt_div (a:Type u#a) (pre:slprop) (post:a -> slprop) : Type0
++val stt_div ([@@@strictly_positive] a:Type u#a) (pre:slprop) ([@@@strictly_positive] post:a -> slprop) : Type0
+ 
+ val return_stt_div_noeq
+     (#a:Type u#a)
