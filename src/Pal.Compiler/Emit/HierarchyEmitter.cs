@@ -1601,7 +1601,7 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
     /// </summary>
     public static bool Admissible(IrMethod v) =>
         Value(v).All(ParameterSupported)
-        && (v.ReturnType is IrPrim or IrTypeParamType or IrClassType { Plain: false } ||
+        && (v.ReturnType is IrPrim or IrTypeParamType or IrClassType ||
             v.ReturnType is IrArrayType a && ValueType(a.Element));
 
     private static bool ValueType(IrType type) =>
@@ -1610,7 +1610,7 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
     private static bool ParameterSupported(IrParam p) =>
         ValueType(p.Type) && p.Mode is ParamMode.Value or ParamMode.Ref or ParamMode.Out ||
         p.Mode == ParamMode.Value &&
-        (p.Type is IrArrayType a && ValueType(a.Element) || p.Type is IrClassType { Plain: false });
+        (p.Type is IrArrayType a && ValueType(a.Element) || p.Type is IrClassType);
 
     /// <summary>Refuse shapes not represented by the checked shared slot plan.</summary>
     public bool CheckVirtual(IrClass c, IrMethod v)
@@ -1645,7 +1645,9 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
                 "(doc/divergence-plan.md D4).");
             return false;
         }
-        if (v.ReturnType is IrPrim or IrTypeParamType or IrClassType { Plain: false } ||
+        // R40.11a. A `[Plain]` reference owns nothing (R12.1): what it points to is owned
+        // by whatever spatial assertion names it, so a slot passes it as a value.
+        if (v.ReturnType is IrPrim or IrTypeParamType or IrClassType ||
             v.ReturnType is IrArrayType array && ValueType(array.Element)) return true;
         diagnostics.Error("PALCS0545", v.Loc,
             $"`{c.Name}.{Member(v)}` returns `{v.ReturnType}`, whose ownership shape is not supported " +

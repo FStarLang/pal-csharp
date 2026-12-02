@@ -4203,6 +4203,35 @@ The test is `Spatial.cs` in `test/virtual_lending`. Its parts:
 * `SSub` is lent an `SSet` and releases the empty cell its inlined base constructor built.
 * `SSetClients.Viewed` views, writes through the window, restores and reads.
 
+**R9.27e — A window reads the lender's storage by leasing the lender's invariant.** A window
+whose inherited pointer aliases the lender's storage, as a `TreeSubSet`'s `root` points into
+its set's tree, does not own that storage. The lent owner's invariant, held at the leaf
+(`class_L__impl__inv`), does. A member of the window reads it in three steps:
+
+1. It takes the pointer from the owner, by a call, and the owner's model value into a ghost
+   local. Pulse cannot re-bind the owner's invariant while that invariant is leased out, so
+   later arguments name the ghost local and not `source.…`.
+2. A lemma written against `class_L__impl__inv` splits that invariant. It yields the spatial
+   assertion over the pointer and keeps the rest of the owner's record aside.
+3. The member reads, and the inverse lemma puts the owner's invariant back together.
+
+The window does not keep the pointer as an invariant. A re-lent owner can come back with
+another root, so the window re-reads the pointer before it uses it, as
+`TreeSubSet.VersionCheck` does. The window's own field cannot be updated in a reader,
+because a reader holds only a fraction of the window. A non-virtual member that returns the
+lender's field is wrong for a window whose model is the owner's, and fails to verify there.
+Such a member is virtual, and the window delegates it to the owner.
+
+The leaf types are not nameable in C#. The test names them through `[SpecType]` structs and
+passes them to the lemmas as `[GhostArg]`s.
+
+The test is `SpatialAlias.cs` in `test/virtual_lending`, with the lease lemmas in
+`SpatialLease.fst`. Its parts:
+
+* `ASet`'s model is its root and value.
+* `ASub`'s model is its owner's. Its `Get` reads the owner's cell under the lease.
+* `ASetClients.ReadThrough` views, reads through the window and restores.
+
 ### 9.12 Status
 
 
@@ -13977,6 +14006,13 @@ back to the original erased model and retains the original permission.
 Constructor calls and constructor initializers preserve their parameter types,
 so existing nullable ownership conversions are applied to constructor arguments
 as they are to ordinary calls. No recursive/hierarchy refusal is removed.
+
+### R40.11a. Plain references in slots
+
+A `[Plain]` class owns nothing (R12.1). What it points to is owned by whichever spatial
+assertion names it. So a slot passes a `[Plain]` reference as a value parameter or result,
+as it passes a primitive. Non-virtual members of an open class are slots too (R9.21), so a
+lender with a `[Plain]` root can return it. `SpatialAlias.cs`'s `RootOf` is the test.
 
 ### R40.12. Capture implementation-specific default evidence
 

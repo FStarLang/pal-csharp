@@ -536,11 +536,14 @@ view of a view. Three things were established:
     * A window does not inherit its base's invariants.
     * A window's constructor may run a body (R22.9), as `TreeSubSet`'s does.
     * The window releases what its inlined base constructor built.
-  - **S2c. Open.** A `TreeSubSet`'s inherited `root` points *into the lender's* tree.
-    The window's own invariant has to tie that pointer to the lent owner's state
-    (`ViewRoot` over the owner's labels). Its members then read the lender's nodes by
-    leasing the lender's invariant, held at `SortedSet__impl`, through lemmas written
-    against `class_SortedSet__impl__inv`.
+  - **S2c. Done (R9.27e, R40.11a, `test/virtual_lending/SpatialAlias.cs`)** for a
+    window whose inherited pointer aliases the lender's storage:
+    * The window re-reads the pointer from the owner. It is not a window invariant,
+      because a re-lent owner can come back with another root. This is the
+      `VersionCheck` design question for S3/S4.
+    * The window reads the lender's cell by leasing `class_L__impl__inv` through
+      lemmas over the leaf, which are named by `[SpecType]` structs.
+    * `[Plain]` references may cross slots.
 - **S3. Shared behavioural root model.** The root's public observations (`SpecItems`,
   `SpecComparer`, `SpecCount`, `SpecVersion` and the §37 range observations, which are
   already virtual) become the shared model. `SortedSet__impl` forgets its tree model
