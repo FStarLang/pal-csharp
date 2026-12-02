@@ -467,6 +467,11 @@ every definition tried so far mentions `owns` again. Options:
    Caveat: with `--admit_smt_queries true`, F* 2026.10.25 accepts non-positive
    inductives. Never test positivity in that mode.
 
+Sequencing (`doc/divergence-plan.md`, D4): option 4 lands first, once Palcs has divergent
+members, so views are divergent members and only code that dispatches through them is
+divergent. Option 5 then makes the same views total. No coercion from `Dv` into `stt` is
+used, so both steps also check on a Pulse whose `stt` is total.
+
 ### M5. Migrate SortedSet's receiver hierarchy and contracts
 
 Depends on M1-M4 passing independently of the runtime sample.

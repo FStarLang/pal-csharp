@@ -34,7 +34,9 @@ all: $(CACHE_DIR)/PulseFacts.fst.checked $(CACHE_DIR)/StructFacts.fst.checked \
      $(CACHE_DIR)/OpenWorldCastFacts.fst.checked \
      $(CACHE_DIR)/LentWindowFacts.fst.checked \
      $(CACHE_DIR)/LentReturnFacts.fst.checked \
-     $(CACHE_DIR)/VirtualLendFacts.fst.checked
+     $(CACHE_DIR)/VirtualLendFacts.fst.checked \
+     $(CACHE_DIR)/DivergenceFacts.fst.checked \
+     $(CACHE_DIR)/DivergenceControl.rejected
 
 $(CACHE_DIR)/GenericDispatchFacts.fst.checked: GenericDispatchFacts.fst
 	@mkdir -p $(CACHE_DIR)
@@ -163,6 +165,19 @@ $(CACHE_DIR)/CursorFacts.fst.checked: CursorFacts.fst
 $(CACHE_DIR)/TreeCursorFacts.fst.checked: TreeCursorFacts.fst
 	@mkdir -p $(CACHE_DIR)
 	$(FSTAR_EXE) $(FSTAR_OPTIONS) $(LIB_OPTIONS) TreeCursorFacts.fst
+
+$(CACHE_DIR)/DivergenceFacts.fst.checked: DivergenceFacts.fst
+	@mkdir -p $(CACHE_DIR)
+	$(FSTAR_EXE) $(FSTAR_OPTIONS) DivergenceFacts.fst
+
+# Expected to fail: a total fn may not call stt_div code.
+$(CACHE_DIR)/DivergenceControl.rejected: DivergenceControl.fst
+	@mkdir -p $(CACHE_DIR)
+	@if $(FSTAR_EXE) $(FSTAR_OPTIONS) DivergenceControl.fst > $@.log 2>&1; then \
+	  echo "DivergenceControl.fst verified, but must be rejected"; exit 1; fi
+	@grep -q "Cannot compose computations in this divergent block" $@.log || \
+	  { cat $@.log; exit 1; }
+	@touch $@
 
 clean:
 	rm -rf $(CACHE_DIR)
