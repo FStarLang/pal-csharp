@@ -4129,6 +4129,27 @@ and the `ViewClients` `Dispatched`, `Direct` and `Nested` clients), and the
 `KnotNotDivergent`, `KnotIntermediate` and `RelendOwnsMore` cases in `test/diagnostics`. The
 Pulse study is `test/pulse_facts/VirtualLendFacts.fst`.
 
+**R9.27a — A knot may be rooted at a concrete class, and its window holds the lender at the
+class's own leaf.** After R9.21's split, a `[Divergent] [return: Lends("this")] virtual` method on an
+open class `C` is a knot on `C`'s abstract half. Its body, which moves to `C__impl`, may
+return `new W(this)` for a `sealed` window `W : C`. A window onto a concrete class reads the
+lender's *representation* (a sorted-set view walks its owner's nodes), so `W`'s `[Lent]`
+field declared at `C` is retyped to `C__impl`. So are the constructor parameter it is
+assigned from and every use of either, and calls on them bind to `C__impl`'s implementations.
+Every object the field can be given is a `C__impl`: `this` in a body of the leaf, or another
+`W`'s field when a window re-lends (R9.27). Any other argument is a type error in F*, not an
+assumption. A subclass that shares `C`'s representation (R27.57) *is* a `C__impl`, so it
+may inherit the lending body.
+
+`W` inherits `C`'s fields (R9.21b), but they do not describe what a window is: its state is
+the lender's. So `W` declares its own `[Model]` over its `[Lent]` field, and overrides `C`'s
+`[Model]` member, made `protected virtual` for this, as the forgetting function (R9.21d).
+A window that instead kept its inherited fields in step with the lender would be stale
+after a re-lend, because the restore gives back the lender and not the copy.
+
+The test is `Concrete.cs` in `test/virtual_lending`: `Set<T>`, the window `Sub<T>`, and
+`SetClients`' `Dispatched` and `Nested`.
+
 ### 9.12 Status
 
 

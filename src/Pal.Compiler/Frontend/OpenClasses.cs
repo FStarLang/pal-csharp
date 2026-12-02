@@ -144,6 +144,7 @@ internal static class OpenClasses
                 Ensures = [],
                 Preserves = [],
                 Throws = [],
+                Restores = [],
                 UnconditionalEnsures = 0,
             });
         }
@@ -232,6 +233,7 @@ internal static class OpenClasses
                 Ensures = [],
                 Preserves = [],
                 Throws = [],
+                Restores = [],
                 UnconditionalEnsures = 0,
             };
 
@@ -250,6 +252,69 @@ internal static class OpenClasses
         declarations.Add(leaf);
         var allClasses = new Dictionary<string, IrClass>(classes) { [leaf.Name] = leaf };
         RebindSelf(c, leaf, declarations, allClasses, externalMethods);
+        RetypeLent(c, leaf, declarations, allClasses);
+    }
+
+    /// <summary>
+    /// R9.27a. A window lent an open class's object reads that object's representation, so
+    /// its <c>[Lent]</c> field holds it at the class's own leaf. Every object the field can be
+    /// given is one: <c>this</c> in a body of the leaf, or another window's field (R9.27). A
+    /// constructor argument of any other class is a type error in F*, not an assumption.
+    /// </summary>
+    private static void RetypeLent(IrClass c, IrClass leaf, ImmutableArray<IrDecl>.Builder declarations,
+        Dictionary<string, IrClass> classes)
+    {
+        var windows = declarations.OfType<IrClass>()
+            .Where(w => w.Lent is { Type: IrClassType { Nullable: false } t } && t.Name == c.Name).ToList();
+        if (windows.Count == 0) return;
+        var methods = declarations.OfType<IrMethod>().GroupBy(m => m.Name).ToDictionary(g => g.Key, g => g.First());
+        var implementations = methods.Values.Where(m => m.DeclaringClass == leaf.Name).ToDictionary(Member);
+        foreach (var w in windows)
+        {
+            var lent = w.Lent!;
+            var held = (IrClassType)lent.Type with { Name = leaf.Name };
+            var retyped = w with { Fields = [.. w.Fields.Select(f => f.IsLent ? f with { Type = held } : f)] };
+            for (var i = 0; i < declarations.Count; i++)
+                if (ReferenceEquals(declarations[i], w)) declarations[i] = retyped;
+            classes[w.Name] = retyped;
+
+            for (var i = 0; i < declarations.Count; i++)
+            {
+                if (declarations[i] is not IrMethod { DeclaringClass: { } owner } m || owner != w.Name) continue;
+                // The constructor parameter the field is assigned from is the same object.
+                var given = m.IsConstructor && m.Body is not null
+                    ? Passes.Check.Statements(m.Body).OfType<IrAssign>()
+                        .Where(a => a.Target is IrField { Receiver: IrVar { Name: Names.This } } f && f.Field == lent.Name)
+                        .Select(a => a.Value).OfType<IrVar>().Select(v => v.Name).FirstOrDefault()
+                    : null;
+                bool Held(IrExpr e) =>
+                    e is IrField { Receiver: IrVar { Name: Names.This } } f && f.Field == lent.Name ||
+                    e is IrVar v && v.Name == given;
+                var rewrite = new ContractSubstitution(new Dictionary<string, IrType>())
+                {
+                    Rewrite = e =>
+                    {
+                        if (Held(e)) return e with { Type = held };
+                        if (e is not IrCall { HasReceiver: true, Args: [var r, ..] } call || !Held(r) ||
+                            !methods.TryGetValue(call.Callee, out var callee) ||
+                            !implementations.TryGetValue(Member(callee), out var implementation))
+                            return e;
+                        return call with
+                        {
+                            Callee = implementation.Name,
+                            ParamTypes = call.ParamTypes.IsEmpty ? [] : [held, .. call.ParamTypes.Skip(1)],
+                        };
+                    },
+                };
+                var body = rewrite.Implementation(m);
+                declarations[i] = body with
+                {
+                    Parameters = [.. body.Parameters.Select(p => p.Name == given ? p with { Type = held } : p)],
+                    Requires = [.. body.Requires.Select(rewrite.Expression)],
+                    Ensures = [.. body.Ensures.Select(rewrite.Expression)],
+                };
+            }
+        }
     }
 
     private static void RebindSelf(IrClass source, IrClass target,

@@ -500,6 +500,54 @@ Exit gate: public calls through a `SortedSet<T>` reference returned by a factory
 verify for ordinary and bounded implementations, with no view-specific client
 annotations. Demonstrate another verified subclass using the same contracts.
 
+**Done (R9.27a, `test/virtual_lending/Concrete.cs`).** A knot is rooted at a concrete
+class, which is the shape SortedSet needs. `Set<T>.View()` returns `new Sub<T>(this)`, and
+the sealed window `Sub<T> : Set<T>` re-lends. Clients verify by dispatch and through a
+view of a view. Three things were established:
+
+1. The window holds its lender at the class's own leaf (`Set__impl`), because a
+   TreeSubSet reads `_underlying`'s nodes, version and comparer directly. A subclass that
+   shares the representation (R27.57, SortedDictionary's `TreeSet`) is a `Set__impl` and
+   may inherit `GetViewBetween`. Any other class passing itself is a type error.
+2. The window declares its own `[Model]` over its lent field, and overrides the base's
+   `protected virtual` `[Model]` as the forgetting function (R9.21d). Keeping inherited
+   fields in step with the lender does not work: the copy is stale after a re-lend.
+3. No change to Flatten was needed for (2). The existing R9.21d path already admits it.
+
+**Staged remainder.** Each stage is a separate commit and is checked against
+`samples/dotnet-runtime/pal/SortedSet` before the next.
+
+- **S1. A knot may throw.** `GetViewBetween` declares `[Throws(ArgumentException)]`,
+  and PALCS0868 refuses `[Throws]` on a knot. The knot slot's result becomes the
+  exception sum (R9.25's exception-aware slot, M2) with the trade only on the normal
+  outcome. Test: a throwing `View(lo, hi)` in `test/virtual_lending`.
+- **S2. A region-owned lender.** SortedSet's invariant is
+  `SortedSetOwnership.Owner(root, ownershipState, …)` (R32.10). The window must hold the
+  lender's region whole while lent and give it back with the lender's model changed only
+  as the window's own model says. Prove this first on a tiny region-owned `Set` in
+  `test/virtual_lending`, then check that the R32.13/R32.14 view facts (`ViewRoot`,
+  `SpecCoherent`) carry over as the window's invariant over its lent `SortedSet__impl`.
+- **S3. Shared behavioural root model.** The root's public observations (`SpecItems`,
+  `SpecComparer`, `SpecCount`, `SpecVersion` and the §37 range observations, which are
+  already virtual) become the shared model. `SortedSet__impl` forgets its tree model
+  to it; `TreeSubSet` forgets its filtered view to it. The model refinements
+  (strictly sorted, count = size) are restated on the shared model.
+- **S4. Rewrite the `At = typeof(SortedSet<>)` / `At = typeof(TreeSubSet)` alternatives**
+  (75 clauses) as single shared contracts, e.g. "throws `ArgumentOutOfRange` exactly
+  when the item is outside `SpecRange`", where an unbounded set's range is everything.
+  Implementation-local facts (node shapes, `_rootLevel`) stay on the leaves.
+- **S5. Every member is a slot.** After the R9.21 split, each non-virtual SortedSet
+  method is a slot plus a replica in TreeSubSet (about 100). Measure the verification
+  cost. If it is too high, keep non-virtual members as non-dispatched functions over
+  the shared model. They call the slots, which C# does too, since they are written
+  against `this`.
+- **S6. Divergence.** `GetViewBetween` becomes `[Divergent]` (R9.27 knot). Its callers
+  `IsSubsetOf`, `IsSupersetOf` and `IsProperSupersetOf` (and their callers) become
+  `[Divergent]` until option 5 lands. List them in `IMPROVEMENTS.md`.
+- **S7.** Drop `[return: Exactly(typeof(SortedSet<>.TreeSubSet))]` and the R32.13
+  exact-view machinery for SortedSet, then rerun the sample and compare its report with
+  the pre-M5 baseline.
+
 ### M6. Generalize enumerable inputs and verify excluded fallbacks
 
 Depends on M5 and the enumerable bridge from M4.
