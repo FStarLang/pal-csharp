@@ -167,6 +167,6 @@ $(CACHE_DIR)/TreeCursorFacts.fst.checked: TreeCursorFacts.fst
 clean:
 	rm -rf $(CACHE_DIR)
 
-$(CACHE_DIR)/VirtualLendFacts.fst.checked: VirtualLendFacts.fst
+$(CACHE_DIR)/VirtualLendFacts.fst.checked: VirtualLendFacts.fst ../../pulse/_cache/Pulse.Lib.CSharp.Assumptions.fsti.checked
 	@mkdir -p $(CACHE_DIR)
 	$(FSTAR_EXE) $(FSTAR_OPTIONS) $(LIB_OPTIONS) VirtualLendFacts.fst
