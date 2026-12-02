@@ -758,10 +758,11 @@ public sealed class CodeEmitter(
         // object is allocated with every field at its default, and the body is then an
         // ordinary method body over the open representation. R24.7: so does one over a
         // class with a nullable array field, whose `null` the open path knows how to own.
-        if (decl.Lent is { } refused && (RequiresOpenConstruction(decl, method.Body) ||
+        // R9.27d. A window's body may be more than field initialisations (R22.9), so long
+        // as its lent field is a parameter, assigned once at the top level.
+        if (decl.Lent is { } refused && (
                 statements is [IrExprStmt { Expr: IrCall { ConstructorChain: true } }, ..] ||
-                !statements.Any(st => st is IrAssign { Target: IrField { Receiver: IrVar { Name: Names.This } } lf, Value: IrVar v }
-                    && lf.Field == refused.Name && method.Parameters.Any(p => p.Name == v.Name))))
+                LentArgument(method, refused, statements) is null))
         {
             diagnostics.Error("PALCS0867", method.Loc,
                 $"`[Lent]` on `{decl.Name}` is not translated here: its constructor must assign " +
@@ -883,6 +884,28 @@ public sealed class CodeEmitter(
         Line(Names.Result);
     }
 
+
+    /// <summary>
+    /// R9.24. The parameter a window's constructor lends it: the one its lent field is
+    /// assigned, by a top-level statement that is the field's only assignment.
+    /// </summary>
+    private static IrVar? LentArgument(IrMethod method, IrFieldDecl lent, ImmutableArray<IrStmt> statements)
+    {
+        IrVar? found = null;
+        foreach (var st in statements)
+            if (st is IrAssign { Target: IrField { Receiver: IrVar { Name: Names.This } } lf, Value: IrVar v } &&
+                lf.Field == lent.Name && method.Parameters.Any(p => p.Name == v.Name))
+            {
+                if (found is not null) return null;
+                found = v;
+            }
+        if (found is null) return null;
+        var writes = statements.SelectMany(Check.Statements).OfType<IrAssign>()
+            .Count(a => a.Target is IrField { Receiver: IrVar { Name: Names.This } } f && f.Field == lent.Name);
+        var rebound = statements.SelectMany(Check.Statements).OfType<IrAssign>()
+            .Any(a => a.Target is IrVar t && t.Name == found.Name);
+        return writes == 1 && !rebound ? found : null;
+    }
 
     internal static bool RequiresOpenConstruction(IrClass declaration, IrStmt? body)
     {
@@ -1135,10 +1158,19 @@ public sealed class CodeEmitter(
             }
         }
         var assigned = Assigned(statements);
+        var lentArgument = decl.Lent is { } lentField ? LentArgument(method, lentField, statements) : null;
         var fields = new List<string>();
         foreach (var (field, i) in decl.Fields.Select((f, i) => (f, i)))
         {
             string value;
+            // R9.27d. The lent field starts as the parameter the body assigns it: the window
+            // is the owner's from allocation on, and the assignment then writes what is there.
+            if (lentArgument is not null && field.IsLent)
+            {
+                fields.Add((i == 0 ? Names.ClassProjection(decl.Name, field.Name) : Names.Field(field.Name))
+                           + " = " + Expr(lentArgument));
+                continue;
+            }
             if (initialWitnesses.TryGetValue(field.Name, out var initialWitness))
             {
                 value = Expr(initialWitness);
@@ -1190,8 +1222,17 @@ public sealed class CodeEmitter(
             fields.Add((i == 0 ? Names.ClassProjection(decl.Name, field.Name) : Names.Field(field.Name))
                        + " = " + value);
         }
-        Line($"let {Names.Result} = B.alloc #{PulseEmitter.RegionRaw(alloc)} ({{ {string.Join("; ", fields)} }});");
-        Line($"B.pts_to_not_null {Names.Result};");
+        // R9.24. A lent window's record goes in a cell its reference carries beside the owner.
+        var allocated = lentArgument is null ? Names.Result : FreshValue("cell");
+        Line($"let {allocated} = B.alloc #{PulseEmitter.RegionRaw(alloc)} ({{ {string.Join("; ", fields)} }});");
+        Line($"B.pts_to_not_null {allocated};");
+        if (lentArgument is not null)
+        {
+            var module = Names.ClassModule(decl.Name);
+            Line($"let {Names.Result} = {{ {module}.{Names.LentOwner(decl.Lent!.Name)} = {Expr(lentArgument)}; " +
+                 $"{module}.{Names.LentCell} = {allocated} }};");
+            Line($"rewrite each {allocated} as {PulseEmitter.Cell(decl, Names.Result)};");
+        }
         foreach (var k in RegionsOf(decl))
             Line($"{Frontend.Region.Module}.empty #{PulseEmitter.RegionRaw(k)} ();");
 

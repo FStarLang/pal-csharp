@@ -4180,6 +4180,29 @@ region's tree need not stop unfolding. The test is `Region.cs` in `test/virtual_
 `RSet<T>.View()` returns `new RSub<T>(this)`, and `RSetClients.Cleared` views, clears,
 restores and reads.
 
+**R9.27d — A window does not inherit its base's invariant.** A `[Lent]` window inherits its
+base's fields (R9.21b), but not the base's `[Invariant]`. The window's inherited fields are
+its view onto the lender, and the lender owns what they point to. A base invariant that owns
+the object behind a field, as a spatial `[Invariant]` does, would claim an ownership the window
+does not have. So the window states its own invariants, as it states its own `[Model]`
+(R9.21d). A base body replicated at the window (R9.21b) that needs the base's invariant fails
+to verify there, which is sound. Such a member is overridden.
+
+A window's constructor may run more than field initialisations (R22.9), so long as its `[Lent]`
+field is assigned a parameter, once and at the top level. The window is allocated with that
+field already holding the parameter, in a cell beside the owner (R9.24). The body then runs over
+the open window. A base constructor inlined into the window's (R9.21c) can leave behind what
+the base's invariant owned, such as an empty cell's ownership. The window's own body disposes
+of it, by a lemma that consumes it.
+
+The test is `Spatial.cs` in `test/virtual_lending`. Its parts:
+
+* `SSet` owns a `[Plain]` `SCell` through the spatial invariant
+  `SpatialSpec.Holds(cell, Value(state), Pal.Permission())`. That invariant is defined in
+  `SpatialCells.fst`.
+* `SSub` is lent an `SSet` and releases the empty cell its inlined base constructor built.
+* `SSetClients.Viewed` views, writes through the window, restores and reads.
+
 ### 9.12 Status
 
 

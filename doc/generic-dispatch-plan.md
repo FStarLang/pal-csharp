@@ -531,11 +531,16 @@ view of a view. Three things were established:
   - **S2a. Done (R9.27c, `test/virtual_lending/Region.cs`)** for a `[Region]`-owning
     lender: re-lend and restore handle the window's inherited, unused region, and a
     region-owning hierarchy has no dispatched share/gather.
-  - **S2b. Open.** SortedSet's ownership is not a `[Region]`: it is a spatial
-    `[Invariant]` over a ghost state, which R9.24's restore refuses (PALCS0867). A
-    `TreeSubSet`'s inherited `root` points *into the lender's* tree, so the window must not
-    inherit the base's spatial invariant over it. It states its own pure `ViewRoot` facts
-    over the lent owner's labels instead.
+  - **S2b. Done (R9.27d, `test/virtual_lending/Spatial.cs`)** for a lender whose
+    ownership is a spatial `[Invariant]` over a ghost state, as SortedSet's is:
+    * A window does not inherit its base's invariants.
+    * A window's constructor may run a body (R22.9), as `TreeSubSet`'s does.
+    * The window releases what its inlined base constructor built.
+  - **S2c. Open.** A `TreeSubSet`'s inherited `root` points *into the lender's* tree.
+    The window's own invariant has to tie that pointer to the lent owner's state
+    (`ViewRoot` over the owner's labels). Its members then read the lender's nodes by
+    leasing the lender's invariant, held at `SortedSet__impl`, through lemmas written
+    against `class_SortedSet__impl__inv`.
 - **S3. Shared behavioural root model.** The root's public observations (`SpecItems`,
   `SpecComparer`, `SpecCount`, `SpecVersion` and the §37 range observations, which are
   already virtual) become the shared model. `SortedSet__impl` forgets its tree model

@@ -76,8 +76,12 @@ internal static class OpenClasses
         // function that reads them could still be lowered. What is left is the invariant
         // over them: already lowered, in the base's own context, and valid here because
         // the subclass now has the very fields it names.
+        // R9.27d. Except at a `[Lent]` window: its inherited fields are its view onto the
+        // lender, which owns what they point to, so the base's invariant over them (an
+        // ownership it does not have) is not the window's, and the window states its own.
         var substitution = new ContractSubstitution(TypeSubstitution.Bind(parent, d.BaseType!));
-        var flattened = d with { Invariants = [.. parent.Invariants.Select(substitution.Expression), .. d.Invariants] };
+        var flattened = d.Lent is not null ? d
+            : d with { Invariants = [.. parent.Invariants.Select(substitution.Expression), .. d.Invariants] };
         var constructors = declarations.OfType<IrMethod>().Concat(externalMethods)
             .Where(m => m.IsConstructor && m.DeclaringClass == parent.Name).ToDictionary(m => m.Name);
         for (var i = 0; i < declarations.Count; i++)
