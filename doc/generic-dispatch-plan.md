@@ -457,6 +457,8 @@ every definition tried so far mentions `owns` again. Options:
    - Accepted: a tree with `a` and `post` as uniform parameters, with or without
      `Par`. With `Par`, forked threads need their own unit-result layer;
      `ParamActionTree.fst` is a full candidate with bind, fork and a total step.
+     `ForkJoinTree.fst` lifts the unit/emp restriction on forked threads, which
+     PulseCore shares today: threads have results and posts, and Par is fork-join.
    - Accepted: a state-passing denotation, if slprop's interpretation is positive.
    - Rejected: today's `Sem.m` with total continuations, because `Par` uses `a`
      non-uniformly as an index.
