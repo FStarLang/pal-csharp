@@ -379,6 +379,7 @@ public sealed class PulseEmitter(DiagnosticBag diagnostics)
             .ToDictionary(g => g.Key, g => g.First().BaseClass!);
         _spec.Bases = bases;
         _hierarchy.Bases = bases;
+        _hierarchy.HierarchyShares = HierarchyShares;
         _virtuals = all.OfType<IrMethod>()
             .Where(m => m is { IsAbstract: true, DeclaringClass: not null })
             .ToLookup(m => m.DeclaringClass!);
@@ -1642,6 +1643,15 @@ public sealed class PulseEmitter(DiagnosticBag diagnostics)
     /// R27.4, R27.58. Whether a class's invariant can be split into fractions: it owns no
     /// region, and each object it owns can be split.
     /// </summary>
+    /// <summary>R9.11a. Whether every class of the hierarchy <paramref name="c"/> is in can be shared.</summary>
+    private bool HierarchyShares(IrClass c)
+    {
+        IrClass Root(IrClass k) =>
+            k.BaseClass is { } b && _classes.TryGetValue(b, out var bk) ? Root(bk) : k;
+        var root = Root(c).Name;
+        return _classes.Values.Where(k => Root(k).Name == root).All(k => Shareable(k));
+    }
+
     private bool Shareable(IrClass c, HashSet<string>? visiting = null)
     {
         visiting ??= [];
@@ -2065,7 +2075,7 @@ public sealed class PulseEmitter(DiagnosticBag diagnostics)
         if (c.BaseClass is { } baseName && _classes.TryGetValue(baseName, out var parent))
         {
             sb.Append(_hierarchy.EmitLeafView(c, parent));
-            sb.Append(_hierarchy.EmitLeafShareGather(c, parent));
+            if (HierarchyShares(c)) sb.Append(_hierarchy.EmitLeafShareGather(c, parent));
         }
 
         return new EmittedModule(Names.ClassModule(c.Name), sb.ToString());
@@ -2091,6 +2101,12 @@ public sealed class PulseEmitter(DiagnosticBag diagnostics)
         var field = $"r.{Names.Field(lent.Name)}";
         var cell = Cell(c, "this");
         var sub = Names.SubModel(lent.Name);
+        // S2. A window that inherits a region owner's fields owns their (unused) regions:
+        // they are dropped with the cell, and the facts about them quantify their heaps.
+        var regions = c.Fields.Where(IsRegionField).Select(f => (IrClassType)f.Type)
+            .GroupBy(k => k.Name).Select(g => g.First()).ToList();
+        var heaps = string.Concat(regions.Select(k =>
+            $" ({Frontend.Region.HeapBinder(k.Name)}: {Frontend.Region.Module}.heap {RegionRaw(k)})"));
         sb.AppendLine();
         sb.AppendLine($"ghost fn {Names.ClassRestore(c.Name)}{tb.Implicit} " +
                       $"(this: {tb.App(Names.ClassType(c.Name))}) (owner: {Types.Render(lent.Type)}) " +
@@ -2099,13 +2115,19 @@ public sealed class PulseEmitter(DiagnosticBag diagnostics)
         // The record is named only by pure facts, so it is quantified inside the `pure`.
         sb.AppendLine($"  ensures exists* ({sub}: {SubModelType(lent.Type)}).");
         sb.AppendLine($"    {SubInvApp(lent.Type, "owner", "1.0R", sub)} **");
-        sb.AppendLine($"    pure (exists (r: {tb.App(Names.ClassRaw(c.Name))}). {SpecEmitter.Conjunction(conjuncts)})");
+        sb.AppendLine($"    pure (exists (r: {tb.App(Names.ClassRaw(c.Name))}){heaps}. {SpecEmitter.Conjunction(conjuncts)})");
         sb.AppendLine("{");
         sb.AppendLine($"  unfold ({inv} this m);");
         sb.AppendLine($"  with r. assert (B.pts_to {cell} r);");
         sb.AppendLine($"  with {sub}. assert ({SubInvApp(lent.Type, field, "1.0R", sub)});");
         sb.AppendLine($"  rewrite ({SubInvApp(lent.Type, field, "1.0R", sub)}) as ({SubInvApp(lent.Type, "owner", "1.0R", sub)});");
         sb.AppendLine($"  drop_ (B.pts_to {cell} r);");
+        foreach (var k in regions)
+        {
+            var heap = Frontend.Region.HeapBinder(k.Name);
+            sb.AppendLine($"  with {heap}. assert ({RegionAt(k, "1.0R", heap)});");
+            sb.AppendLine($"  drop_ ({RegionAt(k, "1.0R", heap)});");
+        }
         sb.AppendLine("}");
     }
 

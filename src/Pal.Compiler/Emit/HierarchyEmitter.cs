@@ -28,6 +28,12 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
         set => spec.Bases = value;
     }
 
+    /// <summary>
+    /// R9.11a. Whether every class of a class's hierarchy can be shared. An owner of a region
+    /// is held whole (R27.4), so a hierarchy with one has no dispatched share or gather.
+    /// </summary>
+    public Func<IrClass, bool> HierarchyShares { get; set; } = _ => true;
+
     private const string Perm = "p";
     private const string Model = "m";
     private const string Obj = "o";
@@ -166,12 +172,12 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
         // the class's own fields. Behind a dyn there is no structure to recurse into, so
         // they become dispatched operations and the leaf supplies the bodies it already
         // has. They are `stt_ghost`, which is why aliasing a `Shape` stays free at runtime.
-        fields.Add(("vshare",
+        if (HierarchyShares(c)) fields.Add(("vshare",
             $"(x: impl -> #{Perm}: perm -> #{Model}: erased {model} ->\n" +
             "            stt_ghost unit emp_inames\n" +
             $"              (inv x {Perm} {Model})\n" +
             $"              (fun _ -> inv x ({Perm} /. 2.0R) {Model} ** inv x ({Perm} /. 2.0R) {Model}))"));
-        fields.Add(("vgather",
+        if (HierarchyShares(c)) fields.Add(("vgather",
             $"(x: impl -> {Perm}: perm -> q: perm ->" +
             $" #{Model}: erased {model} -> #{Names.Alt(Model)}: erased {model} ->\n" +
             "             stt_ghost unit emp_inames\n" +
@@ -398,7 +404,7 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
             "  r\n" +
             "}");
 
-        EmitShareGather(parts, c);
+        if (HierarchyShares(c)) EmitShareGather(parts, c);
         if (knots) EmitRootConversions(parts, c);
         foreach (var v in slots) EmitDispatch(parts, c, v);
 
@@ -467,7 +473,7 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
 
         var half = $"({Perm} /. 2.0R)";
         var alt = Names.Alt(Model);
-        parts.Private(
+        if (HierarchyShares(c)) parts.Private(
             $"ghost fn {Names.ClassPkgSlot(c.Name, "share")}{tb.Implicit} (qp: {vtbl}) (x: qp.impl)" +
             $" (#{Perm}: perm) (#{Model}: erased {pModel})\n" +
             $"  requires {asBase} qp x {Perm} {Model}\n" +
@@ -481,7 +487,7 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
             $"  fold ({asBase} qp x {half} {Model});\n" +
             "}");
 
-        parts.Private(
+        if (HierarchyShares(c)) parts.Private(
             "[@@allow_ambiguous]\n" +
             $"ghost fn {Names.ClassPkgSlot(c.Name, "gather")}{tb.Implicit} (qp: {vtbl}) (x: qp.impl)" +
             $" ({Perm}: perm) (q: perm) (#{Model}: erased {pModel}) (#{alt}: erased {pModel})\n" +
@@ -518,11 +524,14 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
             pkg.AppendLine($"  (fun {string.Join(" ", plan.Binders)} ->");
             pkg.AppendLine($"    {Names.ClassPkgSlot(c.Name, Member(v))} qp x{pass}{GhostArguments(plan)})");
         }
-        pkg.AppendLine($"  (fun (x: qp.impl) (#{Perm}: perm) (#{Model}: erased {pModel}) ->");
-        pkg.AppendLine($"    {Names.ClassPkgSlot(c.Name, "share")} qp x #{Perm} #{Model})");
-        pkg.AppendLine($"  (fun (x: qp.impl) ({Perm}: perm) (q: perm)" +
-                       $" (#{Model}: erased {pModel}) (#{alt}: erased {pModel}) ->");
-        pkg.AppendLine($"    {Names.ClassPkgSlot(c.Name, "gather")} qp x {Perm} q #{Model} #{alt})");
+        if (HierarchyShares(c))
+        {
+            pkg.AppendLine($"  (fun (x: qp.impl) (#{Perm}: perm) (#{Model}: erased {pModel}) ->");
+            pkg.AppendLine($"    {Names.ClassPkgSlot(c.Name, "share")} qp x #{Perm} #{Model})");
+            pkg.AppendLine($"  (fun (x: qp.impl) ({Perm}: perm) (q: perm)" +
+                           $" (#{Model}: erased {pModel}) (#{alt}: erased {pModel}) ->");
+            pkg.AppendLine($"    {Names.ClassPkgSlot(c.Name, "gather")} qp x {Perm} q #{Model} #{alt})");
+        }
         pkg.AppendLine($"let {pkgName}{tb.Implicit} (qp: {vtbl}) :" +
                        $" {ParentType(c, Names.ClassVtbl(parent.Name))} =");
         pkg.Append($"  {{ impl = qp.impl; inv = {pkgInv}; tbl = {pkgName}_slots qp }}");
@@ -1346,12 +1355,15 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
         }
         // R9.11. The leaf already has R3.10d's bodies; they are lifted to the base model by
         // the same `as_B` view every method goes through.
-        vtbl.AppendLine($"  (fun (x: {self}) (#{Perm}: perm) (#{Model}: erased {pModel}) ->");
-        vtbl.AppendLine($"    {mod}.{Names.ClassAsBase(c.Name, parent.Name)}_share x #{Perm} #{Model})");
-        vtbl.AppendLine($"  (fun (x: {self}) ({Perm}: perm) (q: perm)" +
-                        $" (#{Model}: erased {pModel}) (#{Names.Alt(Model)}: erased {pModel}) ->");
-        vtbl.AppendLine($"    {mod}.{Names.ClassAsBase(c.Name, parent.Name)}_gather x {Perm} q" +
-                        $" #{Model} #{Names.Alt(Model)})");
+        if (HierarchyShares(parent))
+        {
+            vtbl.AppendLine($"  (fun (x: {self}) (#{Perm}: perm) (#{Model}: erased {pModel}) ->");
+            vtbl.AppendLine($"    {mod}.{Names.ClassAsBase(c.Name, parent.Name)}_share x #{Perm} #{Model})");
+            vtbl.AppendLine($"  (fun (x: {self}) ({Perm}: perm) (q: perm)" +
+                            $" (#{Model}: erased {pModel}) (#{Names.Alt(Model)}: erased {pModel}) ->");
+            vtbl.AppendLine($"    {mod}.{Names.ClassAsBase(c.Name, parent.Name)}_gather x {Perm} q" +
+                            $" #{Model} #{Names.Alt(Model)})");
+        }
         vtbl.AppendLine($"let {vName}{tb.Explicit}{defaultBinders} : {ParentType(c, Names.ClassVtbl(parent.Name))} =");
         vtbl.Append($"  {{ impl = {self}; inv = {Ref(vName + "_inv")}; tbl = {Ref(vName + "_slots")} }}");
         parts.Private(vtbl.ToString());
@@ -1369,8 +1381,12 @@ public sealed class HierarchyEmitter(SpecEmitter spec, DiagnosticBag diagnostics
             var upT = UpType(parent, c, self, $"(fun x p m -> {asBase} x #p m)");
             parts.Public($"{Names.ClassUpOf(c.Name)}{tb.Implicit}{defaultBinders} : {upT}",
                 $"let {Names.ClassUpOf(c.Name)}{tb.Implicit}{defaultBinders} : {upT} =\n" +
-                $"  fun y -> assert_norm (({Names.ClassObjOf(c.Name)} y).pkg.inv ({Names.ClassObjOf(c.Name)} y).rep ==\n" +
-                $"    (fun x p m -> {asBase} x #p m) y); {Names.ClassObjOf(c.Name)} y");
+                $"  fun y -> assert (({Names.ClassObjOf(c.Name)} y).pkg.inv ({Names.ClassObjOf(c.Name)} y).rep ==\n" +
+                $"    (fun x p m -> {asBase} x #p m) y)\n" +
+                // Only the record is unfolded: full normalization would also unfold the
+                // invariant, whose recursive spec functions (a region's tree) need not stop.
+                $"    by (T.norm [delta_only [`%{Names.ClassObjOf(c.Name)}; `%{Names.ClassVtblValue(c.Name)}; " +
+                $"`%{Names.ClassVtblValue(c.Name)}_inv]; iota; zeta; primops]; T.trefl ()); {Names.ClassObjOf(c.Name)} y");
         }
 
         var pInvAt = $"{pMod}.{Names.ClassInvAt(parent.Name)}";

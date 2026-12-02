@@ -6314,7 +6314,8 @@ public sealed class CodeEmitter(
         if (made.Args.Any(Relent))
         {
             opened = _objects.FirstOrDefault(o => o.Name == Names.This);
-            if (opened is null || own is null || own.Recursion is not null || RegionsOf(own).Any() ||
+            if (opened is null || own is null || own.Recursion is not null ||
+                RegionsOf(own).Any(k => classes![k.Name].IsCyclic) ||
                 opened.Fraction is not null || !opened.Heaps.IsEmpty ||
                 own.Fields.Any(f => !f.IsLent && f.Type is IrArrayType or IrClassType { Plain: false }))
             {
@@ -6355,6 +6356,17 @@ public sealed class CodeEmitter(
             Line($"with {raw}. assert (B.pts_to {cell} {raw});");
             var field = $"{raw}.{Names.ClassProjection(own.Name, own.Lent!.Name)}";
             frame = $"B.pts_to {cell} {raw} ** pure ({field} == {lender}) ** ";
+            // S2. A window that inherits a region-owning lender's fields owns their regions,
+            // which close with it: they go into the trade with the facts its invariant states.
+            foreach (var k in RegionsOf(own))
+            {
+                var heap = FreshValue(Frontend.Region.HeapBinder(k.Name));
+                Line($"with {heap}. assert ({PulseEmitter.RegionAt(k, "1.0R", heap)});");
+                frame += $"{PulseEmitter.RegionAt(k, "1.0R", heap)} ** ";
+                foreach (var f in own.Fields.Where(f => f.Type is IrClassType fk && fk.Name == k.Name))
+                    frame += $"pure ({Names.ClassModule(k.Name)}.{Frontend.Region.UnsharedOf(k.Name)} {heap} " +
+                             $"{raw}.{Names.ClassProjection(own.Name, f.Name)}) ** ";
+            }
             back = $"rewrite each {lender} as {field};";
         }
         Line($"intro {trade(result, index)}");

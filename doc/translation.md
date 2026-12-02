@@ -4159,6 +4159,27 @@ releases it through R19.2a's adapter before the exception leaves. The test is
 `Throwing.cs` in `test/virtual_lending`: `Range<T>.Between(lo, hi)` throws when `lo > hi`.
 The clients are `RangeClients.Dispatched` and `RangeClients.Propagated`, which re-raises.
 
+**R9.27c — A lender may own a region.** A lender can own a region (R27) through an
+inherited field of a `[Region]` class. Its window then inherits that field, and with it a
+region of its own that it never uses. Three things follow:
+
+* *Re-lending.* A window's re-lend (R9.27a) frames the window's own regions with its cell.
+  Before the trade it states each region at its heap, together with the
+  `unshared` fact for each region-typed field, so the window it gives back is the window
+  it took.
+* *Restore.* R9.24's restore quantifies the window's region heaps in the facts it carries
+  out, and drops the window's regions with the cell.
+* *No dispatched share or gather.* A region owner is not shareable (R27.4): two halves
+  would hold heaps that nothing proves equal. If any class in a hierarchy is not
+  shareable, the hierarchy's vtable has no `vshare`/`vgather` slots, and neither does any
+  leaf's. Sharing such an object through its base is then not translated.
+
+The proof that a leaf's object is its own `up` (R9.27) unfolds only the vtable record. It
+does not normalize the whole term: the invariant's recursive spec functions over the
+region's tree need not stop unfolding. The test is `Region.cs` in `test/virtual_lending`:
+`RSet<T>.View()` returns `new RSub<T>(this)`, and `RSetClients.Cleared` views, clears,
+restores and reads.
+
 ### 9.12 Status
 
 

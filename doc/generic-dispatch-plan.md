@@ -528,6 +528,14 @@ view of a view. Three things were established:
   as the window's own model says. Prove this first on a tiny region-owned `Set` in
   `test/virtual_lending`, then check that the R32.13/R32.14 view facts (`ViewRoot`,
   `SpecCoherent`) carry over as the window's invariant over its lent `SortedSet__impl`.
+  - **S2a. Done (R9.27c, `test/virtual_lending/Region.cs`)** for a `[Region]`-owning
+    lender: re-lend and restore handle the window's inherited, unused region, and a
+    region-owning hierarchy has no dispatched share/gather.
+  - **S2b. Open.** SortedSet's ownership is not a `[Region]`: it is a spatial
+    `[Invariant]` over a ghost state, which R9.24's restore refuses (PALCS0867). A
+    `TreeSubSet`'s inherited `root` points *into the lender's* tree, so the window must not
+    inherit the base's spatial invariant over it. It states its own pure `ViewRoot` facts
+    over the lent owner's labels instead.
 - **S3. Shared behavioural root model.** The root's public observations (`SpecItems`,
   `SpecComparer`, `SpecCount`, `SpecVersion` and the §37 range observations, which are
   already virtual) become the shared model. `SortedSet__impl` forgets its tree model
