@@ -1127,18 +1127,14 @@ public sealed class CodeEmitter(
         }
         var standIns = decl.Fields.Where(f => f.Type is IrArrayType && !f.IsNullableArray ||
             f.Type is IrUserSpecType type && Frontend.Sorted.IsComparer(type)).Select(f => f.Name).ToArray();
-        if (standIns.Length > 0)
-            for (var i = 0; i < statements.Length; i++)
-                if (Check.Statements(statements[i]).SelectMany(Check.Expressions).SelectMany(Check.Subexpressions)
-                    .Any(e => e is IrCall { HasReceiver: true, Args: [IrVar { Name: Names.This }, ..] }) &&
-                    Assigned(statements.Take(i)) is { } initialized && standIns.Any(f => !initialized.Contains(f)))
-                {
-                    diagnostics.Unsupported(statements[i].Loc,
-                        "A constructor call on `this` before its non-null resource fields are initialized",
-                        "The allocate-first representation uses temporary stand-ins for these fields; " +
-                        "a call must not observe them in place of CLR null values.");
-                    return;
-                }
+        if (standIns.Length > 0 && CallBeforeStandInsInitialized(statements, standIns, []) is { } early)
+        {
+            diagnostics.Unsupported(early.Loc,
+                "A constructor call on `this` before its non-null resource fields are initialized",
+                "The allocate-first representation uses temporary stand-ins for these fields; " +
+                "a call must not observe them in place of CLR null values.");
+            return;
+        }
         // A user-bound pure witness may have no default inhabitant. Use its
         // explicit, effect-free leading initialization rather than fabricating one.
         // These initializers cannot observe this object before allocation.
@@ -1565,6 +1561,40 @@ public sealed class CodeEmitter(
         IrTry t => ContainsReturn(t.Body) || t.Catches.Any(c => ContainsReturn(c.Body)),
         _ => false,
     };
+
+    /// <summary>
+    /// The first statement that may call a method on <c>this</c> while a stand-in field
+    /// is not yet assigned on its path. Blocks and branches are followed path by path;
+    /// any other statement is checked as a whole against what precedes it.
+    /// </summary>
+    private static IrStmt? CallBeforeStandInsInitialized(
+        IEnumerable<IrStmt> statements, string[] standIns, HashSet<string> initialized)
+    {
+        static bool CallsThis(IEnumerable<IrExpr> exprs) => exprs.SelectMany(Check.Subexpressions)
+            .Any(e => e is IrCall { HasReceiver: true, Args: [IrVar { Name: Names.This }, ..] });
+        var init = new HashSet<string>(initialized);
+        foreach (var s in statements)
+        {
+            if (standIns.All(init.Contains)) return null;
+            switch (s)
+            {
+                case IrBlock b:
+                    if (CallBeforeStandInsInitialized(b.Statements, standIns, init) is { } inBlock) return inBlock;
+                    break;
+                case IrIf i:
+                    if (CallsThis([i.Cond])) return s;
+                    if (CallBeforeStandInsInitialized([i.Then], standIns, init) is { } inThen) return inThen;
+                    if (i.Else is { } e && CallBeforeStandInsInitialized([e], standIns, init) is { } inElse) return inElse;
+                    break;
+                default:
+                    if (CallsThis(Check.Statements(s).SelectMany(Check.Expressions))) return s;
+                    break;
+            }
+            if (Assigned(s) is not { } assigned) return null;
+            init.UnionWith(assigned);
+        }
+        return null;
+    }
 
     /// <summary>
     /// R22.9. The fields assigned on every path through <paramref name="statements"/> that

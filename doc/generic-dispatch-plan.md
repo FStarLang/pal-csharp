@@ -479,6 +479,26 @@ used, so both steps also check on a Pulse whose `stt` is total.
 
 ### M5. Migrate SortedSet's receiver hierarchy and contracts
 
+**Status: paused after S2c; this round ends at a total-correctness milestone.**
+SortedSet keeps `[Exactly]` and its exact-view machinery (R32.13, R32.14). Every verified
+member stays a terminating `fn`, with no `[Divergent]` member. What carries forward is the
+lending infrastructure, checked on standalone tests: S1 and S2a–S2c (R9.27–R9.27e,
+R40.11a).
+
+Why the rest waits:
+* **S6 is divergent.** A `virtual` `GetViewBetween` needs a knot slot (R9.27), and today
+  that is `stt_div`. It would spread to `IsSubsetOf`, `IsSupersetOf` and their callers.
+  Option 5 (strictly positive `stt`) would remove it.
+* **M6 is divergent.** Without `[Exactly]`, the set operations test `other is
+  SortedSet<T>`, and a type test is `stt_div`. Demanding ownership of the tested object
+  does not make it total (`test/pulse_facts/OwnedCastFacts.fst`, `OwnedCastFull.fst`;
+  doc/divergence-plan.md). That would leave a choice between `[Divergent]` set operations
+  and a sound total type test, which is an open research question.
+
+Resume S3 when option 5 is available, or when partial correctness is accepted for the
+members listed above.
+
+
 Depends on M1-M4 passing independently of the runtime sample.
 
 - Introduce the shared behavioral model/domain established in M0 and prove the

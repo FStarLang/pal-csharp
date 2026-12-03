@@ -14084,5 +14084,10 @@ Constructor-chain calls have explicit IR metadata, so an ordinary allocation
 statement is not mistaken for `base(...)` or `this(...)`. Implicit parameterless
 base calls are included. A constructor self-call before initialization of a
 non-null array/comparer field is refused: the allocate-first path's temporary
-stand-in must not be observed as though it were the CLR's null value.
+stand-in must not be observed as though it were the CLR's null value. "Before initialization" is
+judged per path: blocks and both branches of an `if` are followed, so a call on a
+branch that has already assigned every such field is accepted (`List<T>(IEnumerable<T>)`
+assigns `_items` before its loop calls `Add`), and a call after an `if` is refused
+unless both branches assign them. Any other compound statement is judged as a whole
+(`StandInCallOnOnePath`).
 `ConstructorCallBeforeArrayInit.cs` pins that refusal.
