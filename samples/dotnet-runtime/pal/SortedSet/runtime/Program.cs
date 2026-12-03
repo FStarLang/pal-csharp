@@ -17,6 +17,12 @@ static void Same(ActualSet actual, SortedSet<int> expected)
     Check(copy.Skip(1).Take(actual.Count).SequenceEqual(expected));
 }
 
+var clientRegression = typeof(ActualSet).Assembly
+    .GetType("System.Collections.Generic.SortedSetClientRegression")!
+    .GetMethod("RoundTrip",
+        System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
+Check((bool)clientRegression.Invoke(null, null)!);
+
 // Do not touch Count before enumerating: a view's cached count is not the
 // logical length its iterator must describe. This is a concrete witness for
 // why the ordinary iterator's count-based specification cannot simply be

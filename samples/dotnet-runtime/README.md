@@ -37,6 +37,8 @@ Members that are not annotated, and why, are recorded in `doc/translation.md` §
 
 `SortedSet<T>`'s view subclass `TreeSubSet` (from `GetViewBetween`) is translated as a view that borrows the underlying set (R32.13, R32.14). A view's enumerators, `InternalIndexOf` on a view, a view of a view, and `SortedDictionary`'s enumerator constructors are not verified; §35 sketches the design they need.
 
+**Total correctness.** No `SortedSet` or `SortedDictionary` member is `[Divergent]`. Every verified member is a terminating Pulse `fn` whose loops and recursions have checked measures. The price is `[Exactly(typeof(SortedSet<>))]` on enumerable parameters: callers must pass a `SortedSet<T>`, because accepting any enumerable needs a runtime type test, which is divergent (`doc/divergence-plan.md`). On today's Pulse, `stt` shares its representation with `stt_div`, so termination is a guarantee only on a Pulse whose `stt` is total.
+
 **Not verified.** The main remaining gaps:
 
 - `HashSet<T>`'s public set operations that test `other is HashSet<T>` (`UnionWith`, `IntersectWith`, `SymmetricExceptWith`, `Overlaps`, `SetEquals` and the subset/superset forms), and `CheckUniqueAndUnfoundElements` (`stackalloc`).

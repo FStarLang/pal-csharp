@@ -19,7 +19,10 @@ default: verify
 
 include ../../../../test/verify.mk
 
-.PHONY: runtime
-all: runtime
+.PHONY: runtime clients
+all: runtime clients
 runtime: cs
 	dotnet run --project runtime/Runtime.csproj -p:UseSharedCompilation=false
+
+clients: verify
+	python3 client_checks.py
