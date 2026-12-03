@@ -13,6 +13,31 @@ namespace Pal.Compiler.Emit;
 /// </summary>
 public sealed class MethodPlan
 {
+    public sealed record ReceiverContract(
+        string Binder, string ValueType, string ModelType, IrClassType ModelView,
+        string PreModel, string Permission, string DefiningClass,
+        Func<string, string, string> Owns, KnotResult? Knot = null);
+
+    /// <summary>
+    /// D4. How a vtable slot owns a result of its own hierarchy's root type. The slot is
+    /// part of the record that defines the root's object, so it cannot name the root's
+    /// invariant; it names the object record and <c>Dispatch.root_inv_at</c> instead.
+    /// </summary>
+    /// <param name="Root">The root class whose results this applies to.</param>
+    /// <param name="ObjType">The object record type, written in terms of the slots record.</param>
+    /// <param name="InvAt">The indexed ownership of reference, record, model.</param>
+    /// <param name="Inv">The plain ownership of reference, model.</param>
+    /// <summary>
+    /// R9.27. Whether <paramref name="method"/> overrides a slot returning its own root
+    /// class (D4's knot), and so takes the receiver's class as <c>up</c>.
+    /// </summary>
+    internal static bool IsKnotOverride(IrMethod method) =>
+        method.Overrides is { } b && method.ReturnType is IrClassType { Plain: false, Nullable: false } rt && rt.Name == b;
+
+    public sealed record KnotResult(
+        string Root, string ObjType,
+        Func<string, string, string, string> InvAt, Func<string, string, string> Inv);
+
     /// <summary>
     /// R4.9c and R4.12b. Whether an object parameter's invariant moves into the callee.
     /// Both halves of the rule are here rather than at the two places that need them,
@@ -22,7 +47,75 @@ public sealed class MethodPlan
     /// </summary>
     public static bool Consumed(IrMethod method, IrParam p, IReadOnlyDictionary<string, IrMethod>? methods = null) =>
         p.Type is IrClassType &&
-        (p.Consumes || (method.IsConstructor && p.Name != Names.This && Stored(method, p.Name, methods, [])));
+        (p.Consumes || (method.LendsThis && p.Name == Names.This) ||
+         (method.IsConstructor && p.Name != Names.This && Stored(method, p.Name, methods, [])));
+
+    /// <summary>
+    /// R9.23. Whether an object parameter is held at its object record: a non-nullable
+    /// reference of a dynamic class (R9.2), passed by value and handed back, to a method
+    /// with no vtable slot of its own. A call cannot change what an object is, so the
+    /// callee is given the record as a ghost index and hands it back unchanged; that is
+    /// what lets a caller that knew the record go on knowing it. Caller and callee read
+    /// the rule here, for the same reason as <see cref="Consumed"/>.
+    /// </summary>
+    public static bool IndexedParameter(IrMethod method, IrParam p, IrHierarchy? hierarchy,
+        IReadOnlyDictionary<string, IrMethod>? methods = null) =>
+        hierarchy is not null && Indexed(method, p, hierarchy, methods, []);
+
+    private static bool Indexed(IrMethod method, IrParam p, IrHierarchy hierarchy,
+        IReadOnlyDictionary<string, IrMethod>? methods, HashSet<string> visiting) =>
+        p.Name != Names.This && p.Mode is ParamMode.Value &&
+        p.Type is IrClassType { Nullable: false } k && !p.Plain && p.Callback is null &&
+        hierarchy.IsDynamic(k.Name) &&
+        !method.IsAbstract && method.Overrides is null && method.Lambda is null &&
+        !method.IsConstructor &&
+        (method.DeclaringClass is null || !hierarchy.InHierarchy(method.DeclaringClass)) &&
+        !Consumed(method, p, methods) && KeepsIndex(method, p.Name, hierarchy, methods, visiting);
+
+    /// <summary>
+    /// R9.23. Whether every use of the parameter in the body keeps its record: the receiver
+    /// of a dispatched call (R9.16's `_at` wrapper), or an argument at a parameter of the
+    /// same kind. Anything else (a call to a method that takes the plain invariant, a
+    /// conversion, a type test, a return, a store) would forget the record, and the
+    /// contract could not hand it back, so such a parameter is left at the plain invariant.
+    /// A parameter being analysed is assumed to keep it, which is the greatest fixed point
+    /// and is consistent at both ends of a recursive call.
+    /// </summary>
+    private static bool KeepsIndex(IrMethod method, string name, IrHierarchy hierarchy,
+        IReadOnlyDictionary<string, IrMethod>? methods, HashSet<string> visiting)
+    {
+        if (method.Body is not { } body) return false;
+        var key = method.Name + "/" + name;
+        if (!visiting.Add(key)) return true;
+        try
+        {
+            var all = Passes.Check.Statements(body).SelectMany(Passes.Check.Expressions)
+                .SelectMany(Passes.Check.Subexpressions).ToList();
+            var uses = all.Count(e => e is IrVar v && v.Name == name);
+            var kept = 0;
+            foreach (var e in all)
+            {
+                if (e is not IrCall call) continue;
+                for (var i = 0; i < call.Args.Length; i++)
+                {
+                    if (call.Args[i] is not IrVar v || v.Name != name) continue;
+                    if (methods is null || !methods.TryGetValue(call.Callee, out var callee)) return false;
+                    if (i == 0 && call.HasReceiver)
+                    {
+                        if (callee.IsAbstract) kept++;
+                    }
+                    else if (i < callee.Parameters.Length &&
+                             Indexed(callee, callee.Parameters[i], hierarchy, methods, visiting))
+                        kept++;
+                }
+            }
+            return uses == kept;
+        }
+        finally { visiting.Remove(key); }
+    }
+
+    /// <summary>R9.23. The ghost binder naming an indexed parameter's object record.</summary>
+    public static string IndexBinder(string parameter) => "obj_" + parameter;
 
     /// <summary>
     /// R27.45. Whether a constructor body may store the parameter: it uses the reference as
@@ -112,7 +205,8 @@ public sealed class MethodPlan
         ImmutableArray<IrClassType> heaps = default, ImmutableArray<RegionUse> held = default,
         ImmutableArray<IrFieldDecl> openFields = default, ImmutableArray<IrFieldDecl> resultOwned = default,
         bool heapsKept = false, IReadOnlyDictionary<string, IrMethod>? methods = null,
-        OwnerBorrow? ownerBorrow = null)
+        OwnerBorrow? ownerBorrow = null, IrHierarchy? hierarchy = null,
+        ReceiverContract? receiverContract = null)
     {
         _spec = spec;
         Held = held.IsDefault ? [] : held;
@@ -134,6 +228,10 @@ public sealed class MethodPlan
         // `Result == a.TheArea` becomes a statement about a model no one can name.
         var mutatedObjects = new HashSet<string>();
         if (method.DeclaringClass is not null && !method.IsReadOnly) mutatedObjects.Add(Names.This);
+        if (receiverContract is not null || method.IsAbstract || method.Overrides is not null)
+            foreach (var p in method.Parameters.Where(p => p.Name != Names.This &&
+                         p.Type is IrClassType && !p.Plain && p.Fraction is null))
+                mutatedObjects.Add(p.Name);
         Normalize.Mutated(method.Body, mutatedObjects);
         // R4.11c. `IsReadOnly` is the *only* answer about the receiver. `Normalize.Mutated`
         // re-derives one from the body, and where the two disagreed the body's silently
@@ -162,7 +260,7 @@ public sealed class MethodPlan
         var postExistentials = ImmutableArray.CreateBuilder<string>();
         var prologue = ImmutableArray.CreateBuilder<(string Cell, string Source)>();
 
-        var pre = new SpecScope();
+        var pre = new SpecScope { DefiningClass = receiverContract?.DefiningClass };
 
         // R4.12/R9.15. A method that returns an object returns a *reference*, and a
         // reference is not something a specification can say anything about: what the
@@ -182,15 +280,21 @@ public sealed class MethodPlan
         var post = new SpecScope
         {
             Pre = pre,
+            DefiningClass = receiverContract?.DefiningClass,
             ResultTerm = returnsObject || returnsArray ? resultModel : Names.Result,
             ResultKind = returnsObject ? TermKind.Math : KindOf(method.ReturnType),
             ResultType = returnsObject ? null : method.ReturnType,
         };
         var slots = ImmutableDictionary.CreateBuilder<string, Slot>();
 
+        // R9.25. The receiver a lending method lends, as the restore trade names it.
+        Func<string, string>? lentOwner = null;
+        string? lentOwnerModel = null;
+        IrClassType? lentOwnerView = null;
         foreach (var p in method.Parameters)
         {
-            var name = Names.Local(p.Name);
+            var receiver = p.Name == Names.This ? receiverContract : null;
+            var name = receiver?.Binder ?? Names.Local(p.Name);
 
             if (p.IsGhost)
             {
@@ -271,6 +375,8 @@ public sealed class MethodPlan
                     if (p.Fraction is null)
                     {
                         postResources.Add($"A.pts_to {name} {postValue}");
+                        if (receiverContract is not null || method.IsAbstract || method.Overrides is not null)
+                            postResources.Add($"pure (Seq.length {postValue} == Seq.length (reveal {preValue}))");
                         postExistentials.Add(postValue);
                         post.Bind(p.Name, new Term(postValue, TermKind.Seq, p.Type));
                     }
@@ -492,7 +598,7 @@ public sealed class MethodPlan
                         break;
                     }
 
-                    var preModel = "pre_" + p.Name;
+                    var preModel = receiver?.PreModel ?? "pre_" + p.Name;
                     var postModel = "post_" + p.Name;
 
                     // R9.7/R9.14. An `override`'s receiver is owned through
@@ -503,18 +609,24 @@ public sealed class MethodPlan
                     // same shape `inv x #p m`, which is why one substitution suffices and
                     // no other rule below changes.
                     var view = p.Name == Names.This && method.Overrides is { } b ? b : klass.Name;
+                    var seen = receiver?.ModelView ?? (view == klass.Name ? klass
+                        : hierarchy?.View(klass, view)
+                          ?? (diagnostics.HasErrors ? new IrClassType(view)
+                              : throw new InvalidOperationException($"Missing ancestry from {klass} to {view}")));
                     // R15.3. The receiver's model type is the class's model applied to
                     // the arguments the receiver's *type* carries; for a method of
                     // `Node<T>` they are the method's own type binders (R15.1).
-                    var modelType = Types.Applied(
+                    var modelType = receiver?.ModelType ?? Types.Applied(
                         $"{Names.ClassModule(view)}.{Names.ClassModel(view)}",
-                        (p.Type as IrClassType)?.TypeArguments ?? []);
+                        seen.TypeArguments);
                     var inv = view == klass.Name
                         ? $"{Names.ClassModule(klass.Name)}.{Names.ClassInv(klass.Name)}"
                         : $"{Names.ClassModule(klass.Name)}.{Names.ClassAsBase(klass.Name, view)}";
-                    var seen = view == klass.Name ? p.Type : new IrClassType(view);
 
-                    binders.Add($"({name}: {Types.Render(p.Type)})");
+                    // R9.27. An override filling a knot slot is handed its receiver's class.
+                    if (p.Name == Names.This && receiver is null && IsKnotOverride(method))
+                        binders.Add($"({Names.Up}: {HierarchyEmitter.UpType(Types.Applied($"{Names.ClassModule(view)}.{Names.ClassSlots(view)}", seen.TypeArguments), Types.Render(p.Type), $"(fun x p m -> {inv} x #p m)")})");
+                    binders.Add($"({name}: {receiver?.ValueType ?? Types.Render(p.Type)})");
                     ghostBinders.Add($"(#{preModel}: erased ({modelType}))");
 
                     // R4.9a: `[Frac("p")]` weakens an object parameter to an observation.
@@ -525,8 +637,8 @@ public sealed class MethodPlan
                     // R3.10c propagates the fraction into sub-object invariants, so
                     // without it no fractional owner could read its own parts.
                     var fraction = p.Fraction;
-                    if (fraction is null && p.Name == Names.This && !mutatedObjects.Contains(p.Name))
-                        fraction = Names.Permission(p.Name);
+                    if (fraction is null && p.Name == Names.This && !mutatedObjects.Contains(p.Name) && !method.LendsThis)
+                        fraction = receiver?.Permission ?? Names.Permission(p.Name);
                     if (fraction is not null) ghostBinders.Add($"(#{fraction}: perm)");
                     var perm = fraction is null ? "" : $"#{fraction} ";
 
@@ -554,7 +666,17 @@ public sealed class MethodPlan
                             new Term(moves0 ? h.Post : $"(reveal {h.Pre})", TermKind.Other));
                     }
 
+                    // R9.23. The object record is a ghost index of the contract.
+                    var indexed = receiver is null && !heapIndexed &&
+                        IndexedParameter(method, p, hierarchy, methods);
+                    if (indexed)
+                        ghostBinders.Add($"(#{IndexBinder(p.Name)}: erased ({Types.Applied($"{Names.ClassModule(klass.Name)}.{Names.ClassObj(klass.Name)}", klass.TypeArguments)}))");
+
                     string Owned(string model) =>
+                        receiver is not null ? receiver.Owns(fraction ?? "1.0R", model) :
+                        indexed
+                            ? $"{Names.ClassModule(klass.Name)}.{Names.ClassInvAt(klass.Name)} " +
+                              $"{name} {MethodPlan.IndexBinder(p.Name)} {(fraction ?? "1.0R")} {model}" :
                         klass.Nullable
                             ? $"{Names.ClassModule(klass.Name)}.{Names.ClassInvOpt(klass.Name)} " +
                               $"{name} {(fraction ?? "1.0R")} {model}"
@@ -590,6 +712,12 @@ public sealed class MethodPlan
                     // has nowhere else to put one. Keeping the invariant in the
                     // postcondition would ask the caller to own the same object twice.
                     var consumed = Consumed(method, p, methods);
+                    if (consumed && method.LendsThis && p.Name == Names.This)
+                    {
+                        lentOwner = Owned;
+                        lentOwnerModel = modelType;
+                        lentOwnerView = seen;
+                    }
                     if (consumed)
                     {
                         post.Bind(p.Name, new Term($"(reveal {preModel})", TermKind.Math, seen));
@@ -616,6 +744,7 @@ public sealed class MethodPlan
                         ViewBase = view == klass.Name ? null : view,
                         Consumed = consumed,
                         Heaps = heapSlots,
+                        Index = indexed ? IndexBinder(p.Name) : null,
                     };
                     break;
                 }
@@ -763,15 +892,52 @@ public sealed class MethodPlan
         // nothing. Snapshotted before the result's conjunct joins.
         var raisesResources = postResources.ToImmutable();
         var raisesExistentials = postExistentials.ToImmutable();
+        // S1. A lending method that raised made no window, so its receiver is still the
+        // caller's, at whatever model the method left it.
+        if (method.LendsThis && lentOwner is not null && !method.Throws.IsEmpty)
+        {
+            raisesResources = raisesResources.Add(lentOwner(RaisedOwner));
+            raisesExistentials = raisesExistentials.Add($"({RaisedOwner}: {lentOwnerModel})");
+        }
 
         if (method.ReturnType is IrClassType { Plain: false } built)
         {
             // R10.2. A method may return `C?`, and then what it owns is the nullable
             // invariant at full permission — the same conjunct R10.3a derives the non-null
             // one from. Nothing else about returning an object changes.
-            postResources.Add(
-                PulseEmitter.SubInvApp(built, Names.Result, "1.0R", resultModel));
-            postExistentials.Add(resultModel);
+            var knot = receiverContract?.Knot is { } kr && kr.Root == built.Name && !built.Nullable ? kr : null;
+            if (method.LendsThis && lentOwner is not null && !built.Nullable)
+            {
+                // R9.25. The window is held at its object record, and the receiver comes
+                // back from it by a trade: whatever the window's model when it is given
+                // up, the owner is returned at a model the `[Restores]` clauses relate to it.
+                var mod = Names.ClassModule(built.Name);
+                var obj = IndexBinder(Names.Result);
+                var windowModel = Types.Applied($"{mod}.{Names.ClassModel(built.Name)}", built.TypeArguments);
+                var restoreScope = new SpecScope(post) { ResultTerm = LentWindow };
+                restoreScope.Bind(Names.This, new Term(LentOwner, TermKind.Math, lentOwnerView));
+                var restores = method.Restores.Select(e => _spec.AsProp(_spec.Emit(e, restoreScope))).ToImmutableArray();
+                string AtOf(string r, string index, string m) => knot is not null ? knot.InvAt(r, index, m)
+                    : $"{mod}.{Names.ClassInvAt(built.Name)} {r} {index} 1.0R {m}";
+                string At(string m) => AtOf(Names.Result, $"(hide {obj})", m);
+                postResources.Add(At(resultModel));
+                var lentBack = lentOwner(LentOwner);
+                var ownerModel = lentOwnerModel!;
+                postResources.Add(RestoreTrade(At(LentWindow), windowModel, lentBack, ownerModel, restores));
+                LentTrade = (window, index) => RestoreTrade(
+                    AtOf(window, index, LentWindow), windowModel, lentBack, ownerModel, restores);
+                LentWindowAt = (window, index) => AtOf(window, index, LentWindow);
+                LentWindowModel = windowModel;
+                LentBack = RestoreBack(lentBack, ownerModel, restores);
+                postExistentials.Add($"({obj}: {knot?.ObjType ?? Types.Applied($"{mod}.{Names.ClassObj(built.Name)}", built.TypeArguments)})");
+                postExistentials.Add(resultModel);
+            }
+            else
+            {
+                postResources.Add(knot is not null ? knot.Inv(Names.Result, resultModel) :
+                    PulseEmitter.SubInvApp(built, Names.Result, "1.0R", resultModel));
+                postExistentials.Add(resultModel);
+            }
             if (method.IsConstructor) post.Bind(Names.This, new Term(resultModel, TermKind.Math, built));
         }
         else if (returnsArray)
@@ -844,6 +1010,15 @@ public sealed class MethodPlan
         var unconditional = method.Ensures.Take(method.UnconditionalEnsures)
             .Where(e => !IsResource(e))
             .Select(e => _spec.AsProp(_spec.Emit(e, post))).ToImmutableArray();
+        // R9.24. A lent window's reference names the owner it was given, so the lender
+        // can be given it back.
+        if (method.IsConstructor && method.ReturnType is IrClassType lentWindow &&
+            hierarchy?.Lent(lentWindow.Name) is { } lentField && method.Body is not null &&
+            Passes.Check.Statements(method.Body).OfType<IrAssign>().Select(a => a is
+                    { Target: IrField { Receiver: IrVar { Name: Names.This } } f, Value: IrVar v } && f.Field == lentField.Name
+                    ? v.Name : null).FirstOrDefault(n => n is not null) is { } lender)
+            unconditional = unconditional.Add($"{Names.Result}.{Names.ClassModule(lentWindow.Name)}." +
+                $"{Names.LentOwner(lentField.Name)} == {Names.Local(lender)}");
         var postConjuncts = method.Ensures.Skip(method.UnconditionalEnsures).Where(e => !IsResource(e))
             .Select(e => _spec.AsProp(_spec.Emit(e, post)))
             .Concat(method.Preserves.Where(e => !IsResource(e))
@@ -868,6 +1043,39 @@ public sealed class MethodPlan
         _ = diagnostics;
     }
 
+
+    /// <summary>
+    /// R9.25. A lending method's restore trade, for the window bound to the first argument
+    /// at the object record the second names: what its body introduces before returning.
+    /// </summary>
+    public Func<string, string, string>? LentTrade { get; }
+
+    /// <summary>R9.25. The binders of the restore trade: the window's model as given up, and the owner's.</summary>
+    public const string LentWindow = "lent_window";
+    public const string LentOwner = "lent_owner";
+    /// <summary>S1. The model a lending method that raised gives its receiver back at.</summary>
+    public const string RaisedOwner = "raised_owner";
+
+    /// <summary>
+    /// R9.25. <c>forall* w. window(w) @==> exists* o. owner(o) ** pure (restores w o)</c>:
+    /// the receiver a lending method lent, recovered from the window at any model.
+    /// </summary>
+    public static string RestoreTrade(string window, string windowModel, string owner, string ownerModel,
+        ImmutableArray<string> restores) =>
+        $"(forall* ({LentWindow}: {windowModel}). Pulse.Lib.Trade.trade ({window}) " +
+        $"{RestoreBack(owner, ownerModel, restores)})";
+
+    private static string RestoreBack(string owner, string ownerModel, ImmutableArray<string> restores)
+    {
+        var back = restores.IsEmpty ? owner : $"{owner} ** pure ({SpecEmitter.Conjunction(restores)})";
+        return $"(exists* ({LentOwner}: {ownerModel}). {back})";
+    }
+
+    /// <summary>D4. The pieces of <see cref="LentTrade"/>: the window held at its record, at
+    /// <see cref="LentWindow"/>, the window's model type, and what the trade gives back.</summary>
+    public Func<string, string, string>? LentWindowAt { get; }
+    public string? LentWindowModel { get; }
+    public string? LentBack { get; }
 
     /// <summary>R27.37. The scope key of the model of a returned struct's owned field.</summary>
     public static string OwnedResultKey(string field) => "$result." + field;

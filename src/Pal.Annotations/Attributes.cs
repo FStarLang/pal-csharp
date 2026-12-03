@@ -105,6 +105,14 @@ public sealed class DecreasesAttribute(string measure) : Attribute
     public string Measure { get; } = measure;
 }
 
+/// <summary>
+/// The method may not terminate: its contract is partial correctness (if it returns, the
+/// postcondition holds). It is emitted as a Pulse <c>divergent fn</c>, so its loops and
+/// recursion need no measure, and only divergent code may call it (doc/divergence-plan.md).
+/// </summary>
+[AttributeUsage(AttributeTargets.Method, AllowMultiple = false)]
+public sealed class DivergentAttribute : Attribute;
+
 // ---------------------------------------------------------------------------
 // Ownership. Most ownership is read off the C# type system (ref/out/in,
 // T[], Span<T>, ReadOnlySpan<T>); these cover the residue.
@@ -225,6 +233,42 @@ public sealed class FracAttribute(string permission) : Attribute
 /// </summary>
 [AttributeUsage(AttributeTargets.Field)]
 public sealed class BackwardAttribute : Attribute;
+
+/// <summary>
+/// R9.24. A lent owner: a <c>readonly</c> field that holds an object the class was lent at
+/// construction and gives back through <see cref="Pal.Restore{W, O}(W, O)"/>.
+/// <para>
+/// The field is part of the reference itself, not of the mutable representation, so
+/// "this window holds that owner" is a fact about the reference value and survives any
+/// call the window is passed to, including one at a base type. At most one per class; the
+/// class is sealed, and its other fields own nothing.
+/// </para>
+/// </summary>
+[AttributeUsage(AttributeTargets.Field)]
+public sealed class LentAttribute : Attribute;
+
+/// <summary>
+/// R9.25. On a method's return value: the result is a window built over <c>this</c>,
+/// which the method lends it. The caller cannot use the receiver until it gives it back
+/// with <see cref="Pal.Restore{W, O}(W, O)"/>; the result may be returned at an abstract
+/// base type, and calls on it dispatch. The only owner that can be named is <c>"this"</c>.
+/// </summary>
+[AttributeUsage(AttributeTargets.ReturnValue)]
+public sealed class LendsAttribute(string owner) : Attribute
+{
+    public string Owner { get; } = owner;
+}
+
+/// <summary>
+/// R9.25. What the owner a <see cref="LendsAttribute"/> method lent is known to satisfy
+/// when it is given back: <c>@this</c> is the owner as restored, <c>Result</c> the window
+/// as it is when restored, and <c>Old(e)</c> the state when the method was called.
+/// </summary>
+[AttributeUsage(AttributeTargets.Method, AllowMultiple = true)]
+public sealed class RestoresAttribute(string predicate) : Attribute
+{
+    public string Predicate { get; } = predicate;
+}
 
 /// <summary>This reference is known non-null; no null obligation is generated.</summary>
 [AttributeUsage(AttributeTargets.Parameter | AttributeTargets.Field)]

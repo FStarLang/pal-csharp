@@ -366,6 +366,8 @@ public sealed record IrUnary(IrLoc Loc, UnOp Op, IrExpr Operand) : IrExpr(Loc);
 
 public sealed record IrBinary(IrLoc Loc, BinOp Op, IrExpr Left, IrExpr Right) : IrExpr(Loc)
 {
+    /// <summary>Equality inherited at a generic value type remains value equality after instantiation.</summary>
+    public bool ValueEquality { get; init; }
     /// <summary>R22.14. The operation wraps rather than carrying a no-overflow obligation.</summary>
     public bool Wraps { get; init; }
 }
@@ -469,6 +471,12 @@ public enum CalleeKind
 /// <summary>A call to a user method, <c>[Spec]</c> function, or <c>[Lemma]</c>.</summary>
 public sealed record IrCall(IrLoc Loc, string Callee, ImmutableArray<IrExpr> Args) : IrExpr(Loc)
 {
+    /// <summary>A C# base-qualified call selects a body, not a virtual slot.</summary>
+    public bool BaseCall { get; init; }
+
+    /// <summary>A constructor initializer, distinct from an ordinary allocation expression.</summary>
+    public bool ConstructorChain { get; init; }
+
     /// <summary>
     /// R4.11. The callee is an instance method that may move its receiver's model, so the
     /// caller must existentially quantify the receiver's post-state model rather than
@@ -911,6 +919,20 @@ public sealed record IrEnumOp(IrLoc Loc, EnumOpKind Op, IrExpr Source, Immutable
     public bool ScalarObservation { get; init; }
 }
 
+/// <summary>
+/// R9.22. One step of a runtime type test on a hierarchy reference: the test itself
+/// (<see cref="ClassTestKind.Matches"/>, a condition), taking the derived reference in the
+/// branch that passed (<c>Open</c>), giving the base reference back at its end
+/// (<c>Close</c>), and taking the base reference back in the branch that failed (<c>Miss</c>).
+/// </summary>
+public enum ClassTestKind { Matches, Open, Close, Miss }
+
+public sealed record IrClassTest(IrLoc Loc, ClassTestKind Op, IrVar Source, IrClassType Target) : IrExpr(Loc)
+{
+    /// <summary>For <c>Close</c>: the derived local being given back.</summary>
+    public string? Derived { get; init; }
+}
+
 public sealed record IrBreak(IrLoc Loc) : IrStmt(Loc)
 {
     /// <summary>R26.2. The <c>break</c> a <c>return</c> inside a loop was rewritten to.</summary>
@@ -958,6 +980,8 @@ public sealed record IrGhostStmt(IrLoc Loc, GhostKind Kind, IrExpr? Prop, string
     public IrType? Type { get; init; }
     /// <summary>A named ghost-parameter snapshot already has an erased binder.</summary>
     public bool ErasedSource { get; init; }
+    /// <summary>R9.24. For a two-argument <see cref="GhostKind.Restore"/>, the owner given back.</summary>
+    public IrExpr? Owner { get; init; }
 }
 
 // ---------------------------------------------------------------------------
@@ -1033,6 +1057,15 @@ public sealed record IrMethod(
     public ImmutableArray<(string At, IrThrows Throws)> AtThrows { get; init; } = [];
 
     /// <summary>
+    /// R9.25. <c>[return: Lends("this")]</c>: the result is a window over the receiver,
+    /// which the caller gets back through <c>Pal.Restore</c> satisfying <see cref="Restores"/>.
+    /// </summary>
+    public bool LendsThis { get; init; }
+
+    /// <summary>R9.25. The <c>[Restores]</c> clauses, over the restored owner and window.</summary>
+    public ImmutableArray<IrExpr> Restores { get; init; } = [];
+
+    /// <summary>
     /// R14.2. The method's type parameters, in declaration order. They become explicit
     /// <c>Type0</c> binders ahead of every value parameter.
     /// </summary>
@@ -1044,6 +1077,12 @@ public sealed record IrMethod(
     /// </summary>
     public ImmutableArray<string> DefaultedTypeParameters { get; init; } = [];
     public bool Admit { get; init; }
+    /// <summary>
+    /// <c>[Divergent]</c>: the method's contract is partial correctness. It is emitted as a
+    /// <c>divergent fn</c> (Pulse <c>stt_div</c>), its loops and recursion need no measure,
+    /// and a total method may not call it (doc/divergence-plan.md D1).
+    /// </summary>
+    public bool Divergent { get; init; }
     /// <summary>R22.31. The method's `[Rlimit]` factor, if any.</summary>
     public int? RlimitFactor { get; init; }
     /// <summary>R30.44. The method's `[Fuel]` initial fuel and ifuel, if any.</summary>
@@ -1141,6 +1180,12 @@ public sealed record IrFieldDecl(IrLoc Loc, string Name, IrType Type)
     /// whoever holds the struct holds the object's invariant alongside it.
     /// </summary>
     public bool IsOwned { get; init; }
+
+    /// <summary>
+    /// R9.24. A <c>[Lent]</c> owner: held in the reference itself as well as in the record,
+    /// so which object it is survives any call the reference is passed to.
+    /// </summary>
+    public bool IsLent { get; init; }
 }
 
 /// <summary>One argument of a recursive class's model constructor (R10.5).</summary>
@@ -1258,6 +1303,9 @@ public sealed record IrClass(
     /// </summary>
     public bool IsPlain { get; init; }
 
+    /// <summary>R9.24. The class's <c>[Lent]</c> field, if it has one.</summary>
+    public IrFieldDecl? Lent => Fields.FirstOrDefault(f => f.IsLent);
+
     /// <summary>
     /// The source type is a sealed plain reference class directly inheriting object,
     /// without an Equals override or IEquatable implementation. This is nominal
@@ -1282,7 +1330,10 @@ public sealed record IrClass(
     /// R9.1. The translated class this one derives from, if any. Non-null and
     /// <see cref="IsAbstract"/> false is a leaf; null and abstract is a root.
     /// </summary>
-    public string? BaseClass { get; init; }
+    public string? BaseClass => BaseType?.Name;
+
+    /// <summary>The immediate base instantiated in this class's type parameters.</summary>
+    public IrClassType? BaseType { get; init; }
 
     /// <summary>
     /// R9.1/R9.2. An <c>abstract class</c>: no representation, no
@@ -1297,6 +1348,9 @@ public sealed record IrClass(
     /// emitter has this set.
     /// </summary>
     public bool IsOpen { get; init; }
+
+    /// <summary>The source representation and bodies retained for later-unit inheritance.</summary>
+    public IrOpenTemplate? OpenTemplate { get; init; }
 
     /// <summary>
     /// R9.6. The <c>override</c> of the base's <c>[Model]</c> member: the base's model
@@ -1316,6 +1370,8 @@ public sealed record IrClass(
     /// </summary>
     public IrRecursion? Recursion { get; init; }
 }
+
+public sealed record IrOpenTemplate(IrClass Class, ImmutableArray<IrMethod> Methods);
 
 /// <summary>Raw Pulse pulled in via <c>[assembly: IncludePulse]</c>.</summary>
 /// <summary>R19.2. One <c>[Throws(typeof(E), "when")]</c>: <see cref="When"/> may name <c>Thrown</c>.</summary>

@@ -126,6 +126,18 @@ public static class Names
     // Nothing here is per-example: every name is a function of the class.
     // -----------------------------------------------------------------------
 
+    /// <summary>R9.24. A lent class's reference: the lent owner and the cell holding the record.</summary>
+    public static string ClassLentRef(string name) => "class_" + name + "__lent";
+
+    /// <summary>R9.24. The reference's component holding the record's box.</summary>
+    public const string LentCell = "lent_cell";
+
+    /// <summary>R9.24. The reference's component holding the lent owner.</summary>
+    public static string LentOwner(string field) => "lent_" + field;
+
+    /// <summary>R9.24. Gives the lent owner back, ending the window.</summary>
+    public static string ClassRestore(string name) => "class_" + name + "__restore";
+
     /// <summary>R10.2. The nullable object reference, <c>B.box class_C__raw</c>.</summary>
     public static string ClassOpt(string name) => "class_" + name + "__opt";
 
@@ -184,6 +196,22 @@ public static class Names
     /// <summary>R9.9. The vtable type of an abstract class.</summary>
     public static string ClassVtbl(string name) => "class_" + name + "__vtbl";
 
+    /// <summary>R9.26. The record of an abstract class's slots, parameterized by the representation.</summary>
+    public static string ClassSlots(string name) => "class_" + name + "__slots";
+    public static string ClassMkSlots(string name) => "class_" + name + "__mk_slots";
+    /// <summary>D4. A root's reference as the <c>dyn</c> it is, and the conversions between
+    /// its invariants and <c>Dispatch.root_inv</c>, which a slot returning the root names.</summary>
+    public static string ClassToDyn(string name) => "class_" + name + "__to_dyn";
+    public static string ClassToRootAt(string name) => "class_" + name + "__to_root_at";
+    public static string ClassOfRootAt(string name) => "class_" + name + "__of_root_at";
+    public static string ClassUpOf(string name) => "class_" + name + "__up";
+    public static string ClassPackUp(string name) => "class_" + name + "__pack_up";
+    public static string ClassUnpackUp(string name) => "class_" + name + "__unpack_up";
+    /// <summary>R9.27. The binder a knot slot's implementation gets its own class through.</summary>
+    public const string Up = "up";
+    public static string ClassToRoot(string name) => "class_" + name + "__to_root";
+    public static string ClassOfRoot(string name) => "class_" + name + "__of_root";
+
     /// <summary>R9.9. A vtable slot for a virtual method.</summary>
     public static string VtblSlot(string method) => "vfn_" + method;
 
@@ -204,6 +232,9 @@ public static class Names
         "class_" + className + "_" + method;
     public static string DispatchAt(string className, string method) =>
         Dispatch(className, method) + "_at";
+    /// <summary>R19.2a. A raising dispatcher's exception reified, as R19.2 does for a function.</summary>
+    public static string DispatchOutcome(string className, string method) =>
+        Dispatch(className, method) + "__outcome";
 
     /// <summary>R9.6. The base's model as a function of this class's model.</summary>
     public static string ClassForget(string name) => "class_" + name + "__forget";
@@ -302,6 +333,21 @@ public static class Names
     /// <summary>R9.16. The checked downcast from <paramref name="baseName"/> to this class.</summary>
     public static string DowncastFrom(string name, string baseName) =>
         "class_" + name + "__from_" + baseName;
+
+    /// <summary>R9.25. <see cref="DowncastFrom"/> as a ghost step on a reference already known.</summary>
+    public static string DowncastFromGhost(string name, string baseName) =>
+        DowncastFrom(name, baseName) + "_ghost";
+
+    /// <summary>R9.22. Opening the plain invariant at *some* object record, unnamed.</summary>
+    public static string ClassIndex(string name) => "class_" + name + "__index";
+
+    /// <summary>R9.22. The runtime-tested downcast, its postcondition, and the way back.</summary>
+    public static string TryDowncastFrom(string name, string baseName) =>
+        "class_" + name + "__try_from_" + baseName;
+    public static string TryDowncastPost(string name, string baseName) =>
+        TryDowncastFrom(name, baseName) + "_post";
+    public static string RestoreTo(string name, string baseName) =>
+        "class_" + name + "__restore_" + baseName;
 
     /// <summary>
     /// A member's own name, undoing the type qualifier <c>Naming.Of</c> prefixes. The

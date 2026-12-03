@@ -172,6 +172,18 @@ public static class Pal
     public static void Restore<T>(ReadOnlySpan<T> span) { }
 
     /// <summary>
+    /// R9.24. Ends the lend of <paramref name="owner"/> to <paramref name="window"/>, an
+    /// object whose <see cref="LentAttribute"/> field holds it.
+    /// </summary>
+    /// <remarks>
+    /// The window is given up and the owner comes back owned, at the model the window's
+    /// invariant relates to the window's own model. Naming an owner the window does not
+    /// hold fails to verify, and so does any later use of the window.
+    /// </remarks>
+    [Conditional(Cond)]
+    public static void Restore<W, O>(W window, O owner) where W : class where O : class { }
+
+    /// <summary>
     /// The contents of a parent after the window <c>[from, to)</c> is given back holding
     /// <paramref name="window"/>: <c>parent</c> outside the window, <paramref name="window"/>
     /// inside it. This is what <see cref="Restore{T}(Span{T})"/> leaves behind.

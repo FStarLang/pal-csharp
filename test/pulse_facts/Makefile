@@ -23,7 +23,62 @@ all: $(CACHE_DIR)/PulseFacts.fst.checked $(CACHE_DIR)/StructFacts.fst.checked \
      $(CACHE_DIR)/TreeCursorFacts.fst.checked $(CACHE_DIR)/NullFacts.fst.checked \
      $(CACHE_DIR)/SliceFacts.fst.checked $(CACHE_DIR)/ExceptionFacts.fst.checked \
      $(CACHE_DIR)/InterfaceCastFacts.fst.checked $(CACHE_DIR)/InterfaceViewFacts.fst.checked \
-     $(CACHE_DIR)/ComparerFacts.fst.checked
+     $(CACHE_DIR)/ComparerFacts.fst.checked \
+     $(CACHE_DIR)/GenericDispatchFacts.fst.checked \
+     $(CACHE_DIR)/GenericDefaultDispatchFacts.fst.checked \
+     $(CACHE_DIR)/GenericBorrowedDispatchFacts.fst.checked \
+     $(CACHE_DIR)/GenericRecursiveDispatchFacts.fst.checked \
+     $(CACHE_DIR)/GenericExceptionDispatchFacts.fst.checked \
+     $(CACHE_DIR)/GenericIteratorDispatchFacts.fst.checked \
+     $(CACHE_DIR)/DispatchDomainFacts.fst.checked \
+     $(CACHE_DIR)/OpenWorldCastFacts.fst.checked \
+     $(CACHE_DIR)/LentWindowFacts.fst.checked \
+     $(CACHE_DIR)/LentReturnFacts.fst.checked \
+     $(CACHE_DIR)/VirtualLendFacts.fst.checked \
+     $(CACHE_DIR)/DivergenceFacts.fst.checked \
+     $(CACHE_DIR)/OwnedCastFacts.fst.checked \
+     $(CACHE_DIR)/OwnedCastFull.fst.checked \
+     $(CACHE_DIR)/DivergenceControl.rejected
+
+$(CACHE_DIR)/GenericDispatchFacts.fst.checked: GenericDispatchFacts.fst
+	@mkdir -p $(CACHE_DIR)
+	$(FSTAR_EXE) $(FSTAR_OPTIONS) $(LIB_OPTIONS) GenericDispatchFacts.fst
+
+$(CACHE_DIR)/GenericDefaultDispatchFacts.fst.checked: GenericDefaultDispatchFacts.fst
+	@mkdir -p $(CACHE_DIR)
+	$(FSTAR_EXE) $(FSTAR_OPTIONS) $(LIB_OPTIONS) GenericDefaultDispatchFacts.fst
+
+$(CACHE_DIR)/GenericBorrowedDispatchFacts.fst.checked: GenericBorrowedDispatchFacts.fst $(CACHE_DIR)/GenericDispatchFacts.fst.checked
+	@mkdir -p $(CACHE_DIR)
+	$(FSTAR_EXE) $(FSTAR_OPTIONS) $(LIB_OPTIONS) GenericBorrowedDispatchFacts.fst
+
+$(CACHE_DIR)/GenericRecursiveDispatchFacts.fst.checked: GenericRecursiveDispatchFacts.fst $(CACHE_DIR)/GenericBorrowedDispatchFacts.fst.checked $(CACHE_DIR)/GenericClassFacts.fst.checked
+	@mkdir -p $(CACHE_DIR)
+	$(FSTAR_EXE) $(FSTAR_OPTIONS) $(LIB_OPTIONS) GenericRecursiveDispatchFacts.fst
+
+$(CACHE_DIR)/GenericExceptionDispatchFacts.fst.checked: GenericExceptionDispatchFacts.fst
+	@mkdir -p $(CACHE_DIR)
+	$(FSTAR_EXE) $(FSTAR_OPTIONS) $(LIB_OPTIONS) GenericExceptionDispatchFacts.fst
+
+$(CACHE_DIR)/GenericIteratorDispatchFacts.fst.checked: GenericIteratorDispatchFacts.fst $(CACHE_DIR)/GenericBorrowedDispatchFacts.fst.checked
+	@mkdir -p $(CACHE_DIR)
+	$(FSTAR_EXE) $(FSTAR_OPTIONS) $(LIB_OPTIONS) GenericIteratorDispatchFacts.fst
+
+$(CACHE_DIR)/DispatchDomainFacts.fst.checked: DispatchDomainFacts.fst
+	@mkdir -p $(CACHE_DIR)
+	$(FSTAR_EXE) $(FSTAR_OPTIONS) $(LIB_OPTIONS) DispatchDomainFacts.fst
+
+$(CACHE_DIR)/OpenWorldCastFacts.fst.checked: OpenWorldCastFacts.fst
+	@mkdir -p $(CACHE_DIR)
+	$(FSTAR_EXE) $(FSTAR_OPTIONS) $(LIB_OPTIONS) OpenWorldCastFacts.fst
+
+$(CACHE_DIR)/LentWindowFacts.fst.checked: LentWindowFacts.fst
+	@mkdir -p $(CACHE_DIR)
+	$(FSTAR_EXE) $(FSTAR_OPTIONS) LentWindowFacts.fst
+
+$(CACHE_DIR)/LentReturnFacts.fst.checked: LentReturnFacts.fst $(CACHE_DIR)/GenericBorrowedDispatchFacts.fst.checked
+	@mkdir -p $(CACHE_DIR)
+	$(FSTAR_EXE) $(FSTAR_OPTIONS) $(LIB_OPTIONS) LentReturnFacts.fst
 
 $(CACHE_DIR)/ComparerFacts.fst.checked: ComparerFacts.fst ../../pulse/_cache/Pulse.Lib.CSharp.Order.fsti.checked
 	@mkdir -p $(CACHE_DIR)
@@ -113,5 +168,30 @@ $(CACHE_DIR)/TreeCursorFacts.fst.checked: TreeCursorFacts.fst
 	@mkdir -p $(CACHE_DIR)
 	$(FSTAR_EXE) $(FSTAR_OPTIONS) $(LIB_OPTIONS) TreeCursorFacts.fst
 
+$(CACHE_DIR)/DivergenceFacts.fst.checked: DivergenceFacts.fst
+	@mkdir -p $(CACHE_DIR)
+	$(FSTAR_EXE) $(FSTAR_OPTIONS) DivergenceFacts.fst
+
+# Expected to fail: a total fn may not call stt_div code.
+$(CACHE_DIR)/OwnedCastFacts.fst.checked: OwnedCastFacts.fst
+	@mkdir -p $(CACHE_DIR)
+	$(FSTAR_EXE) $(FSTAR_OPTIONS) OwnedCastFacts.fst
+
+$(CACHE_DIR)/OwnedCastFull.fst.checked: OwnedCastFull.fst
+	@mkdir -p $(CACHE_DIR)
+	$(FSTAR_EXE) $(FSTAR_OPTIONS) OwnedCastFull.fst
+
+$(CACHE_DIR)/DivergenceControl.rejected: DivergenceControl.fst
+	@mkdir -p $(CACHE_DIR)
+	@if $(FSTAR_EXE) $(FSTAR_OPTIONS) DivergenceControl.fst > $@.log 2>&1; then \
+	  echo "DivergenceControl.fst verified, but must be rejected"; exit 1; fi
+	@grep -q "Cannot compose computations in this divergent block" $@.log || \
+	  { cat $@.log; exit 1; }
+	@touch $@
+
 clean:
 	rm -rf $(CACHE_DIR)
+
+$(CACHE_DIR)/VirtualLendFacts.fst.checked: VirtualLendFacts.fst ../../pulse/_cache/Pulse.Lib.CSharp.Assumptions.fsti.checked
+	@mkdir -p $(CACHE_DIR)
+	$(FSTAR_EXE) $(FSTAR_OPTIONS) $(LIB_OPTIONS) VirtualLendFacts.fst

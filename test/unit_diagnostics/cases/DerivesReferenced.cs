@@ -1,11 +1,10 @@
 // EXPECT: PALCS0759
 // REFERENCES: lib
-// R36.7. The referenced unit was translated without this subclass of its `Shape`.
+// R36.7. Only source-declared abstract hierarchy bases admit later-unit subclasses.
 using PalLang;
 
 namespace PalCSharp.Tests;
 
-public sealed class Square : Shape
+public sealed class LaterConcreteModel : ConcreteModel
 {
-    protected override SpecInt Area => 4;
 }

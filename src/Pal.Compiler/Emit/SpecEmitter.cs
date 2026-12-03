@@ -56,15 +56,7 @@ public sealed class SpecScope
 
     public void Bind(string name, Term term) => _values[name] = term;
     public void BindType(string name, IrType type) => _types[name] = type;
-    public IrType Instantiate(IrType type) => type switch {
-        IrTypeParamType p when _types.TryGetValue(p.Name, out var actual) => actual,
-        IrNamedType n => n with { TypeArguments = [.. n.TypeArguments.Select(Instantiate)] },
-        IrClassType c => c with { TypeArguments = [.. c.TypeArguments.Select(Instantiate)] },
-        IrSeqType s => s with { Element = Instantiate(s.Element) },
-        IrArrayType a => a with { Element = Instantiate(a.Element) },
-        IrOptionType o => o with { Inner = Instantiate(o.Inner) },
-        _ => type
-    };
+    public IrType Instantiate(IrType type) => TypeSubstitution.Apply(type, _types);
 
     public bool TryGet(string name, out Term term) => _values.TryGetValue(name, out term);
 
@@ -702,7 +694,8 @@ public sealed class SpecEmitter(DiagnosticBag diagnostics)
         var right = Emit(b.Right, scope);
         // R10.2b, at an equality. C# lets a `C` be compared with a `C?`, and R10.2 makes
         // the two one type, so the comparison needs no widening.
-        var comparable = left.Kind is TermKind.Seq or TermKind.Bool or TermKind.Prop or TermKind.Other;
+        var comparable = b.ValueEquality ||
+            left.Kind is TermKind.Seq or TermKind.Bool or TermKind.Prop or TermKind.Other;
         // R22.23. Two sequences are equal when they agree pointwise, and `Seq.equal` is
         // the form of that the solver can prove; `lemma_eq_elim`'s pattern turns it back
         // into `==` wherever it is assumed.

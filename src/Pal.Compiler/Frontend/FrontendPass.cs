@@ -24,7 +24,7 @@ public static partial class FrontendPass
         context = context.IsDefault ? [] : context;
         var known = WellKnown.For(compilation);
         known.ReferencedExceptions.UnionWith(context.OfType<IrException>().Select(e => e.Name));
-        CheckUnit(compilation, known, diagnostics);
+        CheckUnit(compilation, known, diagnostics, context);
         ValidateSpecTypes(compilation, known, diagnostics);
         GhostStorage.Validate(compilation, known, diagnostics);
         var candidates = Collect(compilation, known, diagnostics);
@@ -141,7 +141,7 @@ public static partial class FrontendPass
         // R9.21. The split runs before contracts are inherited, so the `abstract`
         // declaration it creates is the one `InheritContracts` reads the contract from —
         // exactly as if the user had written the two halves out.
-        OpenClasses.Desugar(declarations);
+        OpenClasses.Desugar(declarations, context);
         InheritContracts(declarations, diagnostics, context);
         PropagateDefaults(declarations, context);
         return new IrProgram(declarations.ToImmutable());
@@ -153,7 +153,8 @@ public static partial class FrontendPass
     /// a member they bind to something else (R36.6), or be translated under a different
     /// <c>[TranslateAnnotatedOnly]</c> than they were (R36.5).
     /// </summary>
-    private static void CheckUnit(CSharpCompilation compilation, WellKnown known, DiagnosticBag diagnostics)
+    private static void CheckUnit(CSharpCompilation compilation, WellKnown known, DiagnosticBag diagnostics,
+        ImmutableArray<IrDecl> context)
     {
         var referenced = Units.WithReferences(compilation).Where(c => c != compilation).ToList();
         if (referenced.Count == 0) return;
@@ -198,6 +199,9 @@ public static partial class FrontendPass
                 for (var b = type.BaseType; b is not null; b = b.BaseType)
                 {
                     if (!compilation.IsReferenced(b.OriginalDefinition)) continue;
+                    if (context.OfType<IrClass>().Any(c => c.Name == b.Name && c.IsAbstract &&
+                            (b.IsAbstract || c.OpenTemplate is not null)))
+                        continue;
                     diagnostics.Error("PALCS0759", Locations.From(decl.Identifier),
                         $"`{type.Name}` derives from `{b.Name}`, which is declared in a referenced unit. That " +
                         "unit was translated without this class: what it concluded from the subclasses " +
@@ -252,28 +256,55 @@ public static partial class FrontendPass
     /// </summary>
     private static void PropagateDefaults(ImmutableArray<IrDecl>.Builder declarations, ImmutableArray<IrDecl> context)
     {
+        var classes = declarations.OfType<IrClass>().Concat(context.OfType<IrClass>())
+            .GroupBy(c => c.Name).ToDictionary(g => g.Key, g => g.First());
+        var hierarchy = new IrHierarchy(classes.Values);
         bool changed;
         do
         {
             changed = false;
             var byName = declarations.OfType<IrMethod>().Concat(context.OfType<IrMethod>()).GroupBy(m => m.Name)
                 .ToDictionary(g => g.Key, g => g.First());
+            var captured = classes.Values.Where(c => !c.IsAbstract && c.BaseType is not null)
+                .ToDictionary(c => c.Name, c => IrHierarchy.VtableDefaults(c, byName.Values));
             for (var i = 0; i < declarations.Count; i++)
             {
                 if (declarations[i] is not IrMethod { Body: { } body } m) continue;
                 var needed = new HashSet<string>(m.DefaultedTypeParameters);
+                void Need(IrType type)
+                {
+                    foreach (var name in DefaultedIn(type))
+                        if (m.TypeParameters.Contains(name)) needed.Add(name);
+                }
+                void Capture(IrClassType instance)
+                {
+                    if (!captured.TryGetValue(instance.Name, out var defaults) || defaults.IsEmpty) return;
+                    var substitution = TypeSubstitution.Bind(classes[instance.Name], instance);
+                    foreach (var name in defaults) Need(substitution[name]);
+                }
                 foreach (var call in CallsIn(body))
                 {
-                    if (!byName.TryGetValue(call.Callee, out var callee)) continue;
+                    if (!byName.TryGetValue(call.Callee, out var callee) || callee.IsAbstract) continue;
                     foreach (var tp in callee.DefaultedTypeParameters)
                     {
                         var k = callee.TypeParameters.IndexOf(tp);
                         if (k >= 0 && k < call.TypeArguments.Length)
-                            foreach (var name in DefaultedIn(call.TypeArguments[k]))
-                                if (m.TypeParameters.Contains(name))
-                                    needed.Add(name);
+                            Need(call.TypeArguments[k]);
                     }
                 }
+                foreach (var conversion in ExpressionsIn(body).OfType<IrConvert>())
+                {
+                    if (conversion.Operand.Type is not IrClassType source ||
+                        conversion.Target is not IrClassType target || source.Name == target.Name) continue;
+                    if (hierarchy.View(source, target.Name) is not null) Capture(source);
+                    else if (hierarchy.View(target, source.Name) is not null) Capture(target);
+                }
+                if (m.ConstructsLeaf is { } leaf && m.ReturnType is IrClassType constructed)
+                    Capture(constructed with { Name = leaf });
+                if (m.IsConstructor && m.DeclaringClass is { } constructedClass &&
+                    classes.TryGetValue(constructedClass, out var layout) &&
+                    CodeEmitter.RequiresOpenConstruction(layout, body))
+                    foreach (var field in layout.Fields) Need(field.Type);
                 if (needed.Count == m.DefaultedTypeParameters.Length) continue;
                 declarations[i] = m with
                 {
@@ -286,11 +317,14 @@ public static partial class FrontendPass
 
     // The calls of a body, with those in a statement expression's prelude (R32.12's write-back).
     private static IEnumerable<IrCall> CallsIn(IrStmt body) =>
+        ExpressionsIn(body).OfType<IrCall>();
+
+    private static IEnumerable<IrExpr> ExpressionsIn(IrStmt body) =>
         Passes.Check.Statements(body).SelectMany(Passes.Check.Expressions)
             .SelectMany(Passes.Check.Subexpressions)
             .SelectMany(e => e is IrStmtExpr se
-                ? se.Prelude.SelectMany(CallsIn)
-                : e is IrCall c ? [c] : Enumerable.Empty<IrCall>());
+                ? se.Prelude.SelectMany(ExpressionsIn).Prepend(e)
+                : [e]);
 
     // R22.22. The type parameters a `has_default` instance at `t` is resolved from: `t`
     // itself, or those of a tuple's or a struct's arguments (their instances are built
@@ -325,7 +359,10 @@ public static partial class FrontendPass
         // `Quadrilateral`, which declares no `GetArea` of its own. So the contract is
         // looked up by walking, and the two questions — whose model, and whose contract —
         // are answered separately, which is what they always were.
-        var bases = declarations.OfType<IrClass>().Concat(context.OfType<IrClass>())
+        var classes = declarations.OfType<IrClass>().Concat(context.OfType<IrClass>())
+            .GroupBy(c => c.Name).ToDictionary(g => g.Key, g => g.First());
+        var hierarchy = new IrHierarchy(classes.Values);
+        var bases = classes.Values
             .Where(c => c.BaseClass is not null)
             .GroupBy(c => c.Name)
             .ToDictionary(g => g.Key, g => g.First().BaseClass!);
@@ -342,8 +379,12 @@ public static partial class FrontendPass
                     break;
                 }
             if (found is not { } v) continue;
+            if (classes.TryGetValue(o.DeclaringClass, out var owner) &&
+                classes.TryGetValue(v.DeclaringClass!, out var declaring) &&
+                hierarchy.View(IrHierarchy.Self(owner), declaring.Name) is { } instance)
+                v = new ContractSubstitution(TypeSubstitution.Bind(declaring, instance)).Signature(v);
 
-            if (o.Requires.Length + o.Ensures.Length + o.Preserves.Length > 0)
+            if (o.Requires.Length + o.Ensures.Length + o.Preserves.Length + o.Throws.Length + o.Restores.Length > 0)
             {
                 diagnostics.Error("PALCS0544", o.Loc,
                     $"`{o.Name}` overrides `{v.Name}` and carries its own contract. A virtual " +
@@ -367,10 +408,17 @@ public static partial class FrontendPass
 
             declarations[i] = o with
             {
+                Parameters = [.. o.Parameters.Zip(v.Parameters, (implementation, contract) =>
+                    contract with { Loc = implementation.Loc, Type = implementation.Type })],
                 Requires = v.Requires,
                 Ensures = v.Ensures,
                 Preserves = v.Preserves,
+                Throws = v.Throws,
+                UnconditionalEnsures = v.UnconditionalEnsures,
                 IsReadOnly = v.IsReadOnly,
+                // D4. Lending is part of the slot's contract, and an override fills that slot.
+                LendsThis = v.LendsThis,
+                Restores = v.Restores,
             };
         }
     }
@@ -2141,6 +2189,7 @@ public static partial class FrontendPass
                 case IrSpanWrap sw: Walk(sw.Span); Walk(sw.Ctor); return;
                 case IrContents ct: Walk(ct.Array); return;
                 case IrEnumOp eo: Walk(eo.Source); foreach (var a in eo.Args) Walk(a); return;
+                case IrClassTest ctest: Walk(ctest.Source); return;
                 case IrQuantifier q: Walk(q.Body); return;
                 case IrCall call: foreach (var a in call.Args) Walk(a); return;
                 case IrSeqOp so: foreach (var a in so.Args) Walk(a); return;
@@ -2178,6 +2227,7 @@ public static partial class FrontendPass
                 Locations.From(f.Symbol.Locations.FirstOrDefault() ?? Location.None), f.Name, f.Mapped)
             {
                 IsBackward = Declarations.Has(f.Symbol, known.BackwardAttribute),
+                IsLent = Declarations.Has(f.Symbol, known.LentAttribute),
                 IsGhost = GhostStorage.Is(f.Symbol, known),
                 IsNullableArray = f.Symbol is IFieldSymbol
                 {
@@ -2185,6 +2235,9 @@ public static partial class FrontendPass
                 },
             })
             .ToImmutableArray();
+
+        if (fields.Any(f => f.IsLent))
+            CheckLent(c, fields, diagnostics);
 
         // R12.1. Everything below this point derives something from the model — the
         // abstraction, the invariant, the observations, the recursion. A `[Plain]` class
@@ -2280,13 +2333,75 @@ public static partial class FrontendPass
             c.ModelSymbol.Name, c.ModelType, modelBody, refinements.ToImmutable(),
             invariants.ToImmutable(), observations)
         {
-            BaseClass = c.BaseSymbol?.Name,
+            BaseType = c.BaseSymbol is null ? null : (IrClassType)known.MapType(c.BaseSymbol)!,
             IsAbstract = c.IsAbstract,
             IsOpen = c.IsOpen,
             ForgetBody = forgetBody,
             Recursion = Recursion(c, fields, modelBody, known, diagnostics),
             TypeParameters = [.. c.Symbol.TypeParameters.Select(t => t.Name)],
         };
+    }
+
+    /// <summary>
+    /// R9.25. Whether a method's result is a window lent its receiver. Only <c>"this"</c>
+    /// can be lent, by an instance method that no vtable slot dispatches to, returning a
+    /// non-null object; <c>[Restores]</c> is only meaningful on such a method.
+    /// </summary>
+    private static bool LendsThis(IMethodSymbol symbol, WellKnown known, DiagnosticBag diagnostics)
+    {
+        var lends = symbol.GetReturnTypeAttributes().FirstOrDefault(a => Same(a.AttributeClass, known.LendsAttribute));
+        var restores = symbol.GetAttributes().FirstOrDefault(a => Same(a.AttributeClass, known.RestoresAttribute));
+        if (lends is null)
+        {
+            if (restores is not null)
+                diagnostics.Error("PALCS0867", Locations.From(Declarations.ArgumentLocation(restores)),
+                    "`[Restores]` describes the owner a `[return: Lends(\"this\")]` method lends, " +
+                    "and this method lends none (doc/translation.md R9.25).");
+            return false;
+        }
+        var loc = Locations.From(lends.ApplicationSyntaxReference?.GetSyntax().GetLocation()
+                                 ?? symbol.Locations.FirstOrDefault() ?? Location.None);
+        string? why =
+            Declarations.StringArgument(lends) != "this" ? "the only owner a method can lend is `\"this\"`" :
+            symbol.IsStatic || symbol.MethodKind != MethodKind.Ordinary ? "only an ordinary instance method lends its receiver" :
+            // D4. A dispatched method lends to a window of its own hierarchy, which its slot
+            // can name only at the root, through the record the root's object is.
+            symbol.IsOverride ? "an override lends exactly as the method it overrides, which says so" :
+            (symbol.IsAbstract || symbol.IsVirtual) &&
+            (!SymbolEqualityComparer.Default.Equals(symbol.ReturnType, symbol.ContainingType) ||
+             symbol.ContainingType.BaseType is { SpecialType: not SpecialType.System_Object })
+                ? "a method that is dispatched to lends its receiver only to a result of its own type, declared at the root of its hierarchy" :
+            symbol.ReturnType is not INamedTypeSymbol { TypeKind: TypeKind.Class } || known.MapType(symbol.ReturnType) is not IrClassType { Plain: false }
+                ? "the result must be an object the caller owns" : null;
+        if (why is null) return true;
+        diagnostics.Error("PALCS0867", loc, $"`[return: Lends]` on `{symbol.Name}` is not translated here: {why} (doc/translation.md R9.25).");
+        return false;
+    }
+
+    /// <summary>
+    /// R9.24. The shapes a lent window may take. Its reference is a record of the lent owner
+    /// and a cell, so the class must be one whose every reference is built by its own
+    /// constructor and read through that cell: sealed, owned, not recursive, and owning
+    /// nothing besides the lent object, which is what <c>Pal.Restore</c> gives back.
+    /// </summary>
+    private static void CheckLent(ClassCandidate c, ImmutableArray<IrFieldDecl> fields, DiagnosticBag diagnostics)
+    {
+        var lent = fields.Where(f => f.IsLent).ToList();
+        void Refuse(IrLoc loc, string why) =>
+            diagnostics.Error("PALCS0867", loc,
+                $"`[Lent]` on `{c.Symbol.Name}` is not translated here: {why} (doc/translation.md R9.24).");
+        if (lent.Count > 1) { Refuse(lent[1].Loc, "a class lends at most one owner"); return; }
+        var field = lent[0];
+        var symbol = c.Fields.First(f => f.Name == field.Name).Symbol;
+        if (symbol is not IFieldSymbol { IsReadOnly: true })
+            Refuse(field.Loc, $"`{field.Name}` must be a `readonly` field, so that the reference can hold it");
+        else if (field.Type is not IrClassType { Nullable: false, Plain: false })
+            Refuse(field.Loc, $"`{field.Name}` must hold a non-null object the class owns");
+        else if (!c.Symbol.IsSealed || c.IsAbstract || c.IsPlain || c.IsOpen || c.IsRegion)
+            Refuse(field.Loc, "the class must be sealed and own its representation");
+        else if (fields.FirstOrDefault(f => !f.IsLent && (f.Type is IrArrayType ||
+                     f.Type is IrClassType { Plain: false } || f.Type is IrClassType { Name: var n } && n == c.Symbol.Name)) is { } other)
+            Refuse(other.Loc, $"`{other.Name}` owns a resource, and a lent window owns only what it gives back");
     }
 
     /// <summary>
@@ -2687,6 +2802,7 @@ public static partial class FrontendPass
             else if (Same(cls, known.PreservesAttribute)) yield return (a, index++, false);
             else if (Same(cls, known.PreservesValueAttribute)) yield return (a, index++, false);
             else if (Same(cls, known.DecreasesAttribute)) yield return (a, index++, false);
+            else if (Same(cls, known.RestoresAttribute)) yield return (a, index++, true);
         }
     }
 
@@ -2697,19 +2813,6 @@ public static partial class FrontendPass
     private static bool RefuseGenericType(INamedTypeSymbol symbol, DiagnosticBag diagnostics)
     {
         var loc = Locations.From(symbol.Locations.FirstOrDefault() ?? Location.None);
-
-        // A generic base is refused at the derived class as well as at the base, so that
-        // no hierarchy anywhere contains a parameterised class.
-        if (symbol.BaseType is { SpecialType: not SpecialType.System_Object } derivedBase &&
-            derivedBase.TypeParameters.Length > 0)
-        {
-            diagnostics.Error("PALCS0581", loc,
-                $"`{symbol.Name}` derives from the generic class `{derivedBase.Name}`. " +
-                "pal-csharp translates a generic class that stands alone (doc/translation.md " +
-                "R15.1): the vtable and the cast lemmas of a parameterised hierarchy have not " +
-                "been designed. Write the base at a concrete element type.");
-            return true;
-        }
 
         if (symbol.TypeParameters.Length == 0) return false;
 
@@ -2741,22 +2844,6 @@ public static partial class FrontendPass
                 "and stored inline, and its representation record has not been designed with " +
                 "a type parameter. Write the struct at the element type you need, or make it " +
                 "a class.");
-            return true;
-        }
-
-        // R15.1. A parameterised hierarchy would need a parameterised vtable, and the
-        // cast lemmas that relate a derived record to its base would have to be
-        // parameterised alongside it. Neither is designed, so M9 refuses the case rather
-        // than emitting a vtable whose type arguments do not line up.
-        if (symbol.IsAbstract ||
-            symbol.BaseType is { SpecialType: not SpecialType.System_Object })
-        {
-            diagnostics.Error("PALCS0581", loc,
-                $"`{symbol.Name}` is a generic class that participates in a hierarchy. " +
-                "pal-csharp translates a generic class that stands alone (doc/translation.md " +
-                "R15.1): the vtable and the cast lemmas of a parameterised hierarchy have not " +
-                "been designed. Make the class sealed and standalone, or write it at a " +
-                "concrete element type.");
             return true;
         }
 
@@ -2907,6 +2994,14 @@ public static partial class FrontendPass
     // -----------------------------------------------------------------------
     // Lower
     // -----------------------------------------------------------------------
+
+    /// <summary>D2. The slot an override ultimately fills: the chain's first declaration.</summary>
+    private static IMethodSymbol? RootOverridden(IMethodSymbol symbol)
+    {
+        var slot = symbol.OverriddenMethod;
+        while (slot?.OverriddenMethod is { } further) slot = further;
+        return slot;
+    }
 
     /// <summary>R30.44. The initial fuel and ifuel <c>[Fuel]</c> sets.</summary>
     private static (int, int)? InitialFuel(IMethodSymbol symbol, WellKnown known, IrLoc loc, DiagnosticBag diagnostics)
@@ -3110,6 +3205,20 @@ public static partial class FrontendPass
             return null;
         }
 
+        // D2. Divergence is part of a slot's contract. A total override of a divergent slot
+        // is lifted into it; a divergent override of a total slot would break the promise
+        // every caller dispatching through the slot relies on.
+        if (symbol.IsOverride && Declarations.Has(symbol, known.DivergentAttribute) &&
+            RootOverridden(symbol) is { } slot && !Declarations.Has(slot, known.DivergentAttribute))
+        {
+            diagnostics.Error("PALCS0598", loc,
+                $"`{symbol.ContainingType.Name}.{symbol.Name}` is `[Divergent]`, but the slot it overrides, " +
+                $"`{slot.ContainingType.Name}.{slot.Name}`, is total. A caller dispatching through a total " +
+                "slot is promised termination, so an override may not take it back. Mark the slot " +
+                "`[Divergent]` too, or prove this override terminates (doc/divergence-plan.md D2).");
+            return null;
+        }
+
         lifted?.AddRange(lowerer.Expressions.Lifted);
         return new IrMethod(
             loc, Naming.Of(symbol), parameters, returnType,
@@ -3124,6 +3233,7 @@ public static partial class FrontendPass
             IsLemma = candidate.Kind == CalleeKind.Lemma,
             PulseBody = pulseBody,
             Admit = admitted,
+            Divergent = Declarations.Has(symbol, known.DivergentAttribute),
             Implements = implemented,
             RlimitFactor = Declarations.Find(symbol, known.RlimitAttribute) is { ConstructorArguments: [{ Value: int factor }] } && factor > 0
                 ? factor : null,
@@ -3133,6 +3243,8 @@ public static partial class FrontendPass
             Preserves = specs.Preserves,
             Throws = specs.Throws,
             AtThrows = specs.AtThrows,
+            LendsThis = LendsThis(symbol, known, diagnostics),
+            Restores = specs.Restores,
             DeclaringClass = declaringClass,
             IsConstructor = symbol.MethodKind == MethodKind.Constructor && !wrapperCtor,
             // R4.11b derives this from the write set. R9.7: an abstract method has no
@@ -3290,17 +3402,7 @@ public static partial class FrontendPass
         if (syntax is ConstructorDeclarationSyntax c)
         {
             var stmts = ImmutableArray.CreateBuilder<IrStmt>();
-            if (c.Initializer is { } chained)
-                stmts.Add(new IrExprStmt(Locations.From(chained),
-                    lowerer.Expressions.LowerConstructorInitializer(chained)));
-            else if (lowerer.Expressions.ImplicitBaseConstructor(c) is { } implicitBase)
-                // R27.57. A representation-sharing subclass's constructor without an
-                // initializer runs `: base()`, which builds the object.
-                stmts.Add(new IrExprStmt(Locations.From(c), implicitBase));
-            else
-                // R4.12d. A field initialiser is the assignment C# would run here, and it
-                // runs in *this* constructor precisely when this constructor does not chain
-                // to another of its own class -- which is C#'s own rule, not a choice.
+            if (c.Initializer is null || !c.Initializer.ThisOrBaseKeyword.IsKind(SyntaxKind.ThisKeyword))
                 stmts.AddRange(FieldInitialisers(c, lowerer));
 
             // A same-class chain initializes at its terminal constructor. Inherited
@@ -3320,6 +3422,12 @@ public static partial class FrontendPass
                                 initial) { GhostOnly = true });
                         }
             }
+
+            if (c.Initializer is { } chained)
+                stmts.Add(new IrExprStmt(Locations.From(chained),
+                    lowerer.Expressions.LowerConstructorInitializer(chained)));
+            else if (lowerer.Expressions.ImplicitBaseConstructor(c) is { } implicitBase)
+                stmts.Add(new IrExprStmt(Locations.From(c), implicitBase));
 
             // R33.13. `C(T v) => _f = v;` is the body `{ _f = v; }`.
             // R17.10. A span wrapper's constructor without the store that ends it.
@@ -3381,6 +3489,7 @@ public static partial class FrontendPass
         public ImmutableArray<(string At, IrThrows Throws)> AtThrows { get; init; } = [];
         public ImmutableArray<IrExpr> ProtocolRequires { get; init; } = [];
         public ImmutableArray<IrExpr> ProtocolEnsures { get; init; } = [];
+        public ImmutableArray<IrExpr> Restores { get; init; } = [];
     }
 
     // R32.13. The view a clause is `At`, and the one a replica is lowered at, may be symbols
@@ -3399,6 +3508,7 @@ public static partial class FrontendPass
         var requires = ImmutableArray.CreateBuilder<IrExpr>();
         var ensures = ImmutableArray.CreateBuilder<IrExpr>();
         var preserves = ImmutableArray.CreateBuilder<IrExpr>();
+        var restores = ImmutableArray.CreateBuilder<IrExpr>();
         IrExpr? decreases = null;
 
         foreach (var (attribute, index, _) in SpecAttributes(declaration, known))
@@ -3427,6 +3537,7 @@ public static partial class FrontendPass
             else if (Same(cls, known.PreservesAttribute) || Same(cls, known.PreservesValueAttribute))
                 preserves.Add(expr);
             else if (Same(cls, known.DecreasesAttribute)) decreases = expr;
+            else if (Same(cls, known.RestoresAttribute)) restores.Add(expr);
         }
 
         var observationLaws = EnumerationObservations.Laws(symbol, known);
@@ -3508,6 +3619,7 @@ public static partial class FrontendPass
             AtThrows = atThrows.ToImmutable(),
             ProtocolRequires = protocolRequires.ToImmutable(),
             ProtocolEnsures = protocolEnsures.ToImmutable(),
+            Restores = restores.ToImmutable(),
         };
     }
 

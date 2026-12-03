@@ -22,7 +22,20 @@ public static class Normalize
     public static IrProgram Run(IrProgram program, DiagnosticBag diagnostics) =>
         new([.. program.Declarations.Select(d => Declaration(d, diagnostics))]);
 
-    private static IrDecl Declaration(IrDecl decl, DiagnosticBag diagnostics) => decl switch
+    /// <summary>
+    /// D1. Whether the method being normalized is <c>[Divergent]</c>: its loops are emitted
+    /// in a <c>divergent fn</c>, where a <c>while</c> without a measure is well-typed.
+    /// </summary>
+    [ThreadStatic] private static bool divergent;
+
+    private static IrDecl Declaration(IrDecl decl, DiagnosticBag diagnostics)
+    {
+        divergent = decl is IrMethod { Divergent: true };
+        try { return Normalized(decl, diagnostics); }
+        finally { divergent = false; }
+    }
+
+    private static IrDecl Normalized(IrDecl decl, DiagnosticBag diagnostics) => decl switch
     {
         // Parameters are in scope throughout the body, so a loop can be live in them —
         // an array parameter written inside a loop is the ordinary case, not an
@@ -675,16 +688,20 @@ public static class Normalize
     /// <summary>
     /// R5.9. Every Pulse <c>while</c> in a terminating <c>fn</c> needs a measure (F2).
     /// Case 1 (the user's own <c>Pal.Decreases</c>) is handled by the caller; this is
-    /// case 2, and case 3 is the diagnostic.
+    /// case 2, and case 3 is the diagnostic -- except in a <c>[Divergent]</c> method, where
+    /// an uncounted loop simply has none.
     /// </summary>
     private static IrExpr? InferMeasure(IrWhile loop, DiagnosticBag diagnostics)
     {
         if (loop.Counted is not { } counted)
         {
+            // D1. A divergent method's loop may run forever: no measure, no obligation.
+            if (divergent) return null;
             diagnostics.Error("PALCS0200", loop.Loc,
                 "This loop needs a termination measure. Add `Pal.Decreases(m);` " +
                 "as a leading statement of the loop body. pal-csharp does not guess one: " +
-                "a guessed measure would be a proof step the translator invented.");
+                "a guessed measure would be a proof step the translator invented. A loop " +
+                "that need not terminate belongs in a `[Divergent]` method.");
             return null;
         }
 
@@ -725,6 +742,7 @@ public static class Normalize
             case IrArrayBinarySearch bs: Free(bs.Array, into); Free(bs.Start, into); Free(bs.Count, into); Free(bs.Item, into); Free(bs.Comparer, into); return;
             case IrContents ct: Free(ct.Array, into); return;
             case IrEnumOp eo: Free(eo.Source, into); foreach (var a in eo.Args) Free(a, into); return;
+            case IrClassTest ct2: Free(ct2.Source, into); return;
             case IrSeqOp s: foreach (var a in s.Args) Free(a, into); return;
             case IrListOp lo: foreach (var a in lo.Args) Free(a, into); return;
             case IrSpecOp so: foreach (var a in so.Args) Free(a, into); return;

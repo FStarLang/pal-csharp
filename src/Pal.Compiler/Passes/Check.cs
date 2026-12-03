@@ -65,7 +65,10 @@ public static class Check
             }
 
             if (decl is IrMethod { Body: not null } withBody)
+            {
                 CheckConversions(withBody, methods, bases, diagnostics);
+                CheckDivergentCalls(withBody, methods, diagnostics);
+            }
         }
 
         CheckCallCycles(program, diagnostics);
@@ -178,6 +181,41 @@ public static class Check
     /// <c>fn rec</c> / <c>let rec</c> in the single module — and it is handled where the
     /// measure is, so it is excluded here.</para>
     /// </summary>
+    /// <summary>
+    /// D1 (doc/divergence-plan.md). A divergent callee is Pulse <c>stt_div</c>, which does not
+    /// compose into a terminating <c>fn</c>: the caller would inherit a non-termination its
+    /// contract denies. F* would refuse it too, but at a generated line and in Pulse's terms.
+    /// </summary>
+    private static void CheckDivergentCalls(
+        IrMethod m, ImmutableDictionary<string, IrMethod> methods, DiagnosticBag diagnostics)
+    {
+        if (m.Divergent || m.IsLemma) return;
+        var subexpressions = Statements(m.Body!).SelectMany(Expressions).SelectMany(Subexpressions).ToList();
+
+        // D3. A runtime type test is R9.22's `try_recover`, which is `stt_div`: it needs no
+        // witness at the type asked for, so it can tie a knot through the heap.
+        if (subexpressions.OfType<IrClassTest>().FirstOrDefault(t => t.Op == ClassTestKind.Matches) is { } test)
+            diagnostics.Error("PALCS0597", test.Loc,
+                $"`{m.Name}` tests the runtime type of `{test.Source.Name}`, so it must be `[Divergent]`. " +
+                "A type test that may fail is R9.22's `try_recover`, which is divergent: it can " +
+                "recover a function stored after the question was asked, and so build a loop " +
+                "out of the heap. Mark the method `[Divergent]`, accepting a partial-correctness " +
+                "contract (doc/translation.md R9.22).");
+
+        foreach (var call in subexpressions
+                     .OfType<IrCall>()
+                     .Where(c => c.Kind == CalleeKind.Method)
+                     .GroupBy(c => c.Callee).Select(g => g.First()))
+        {
+            if (!methods.TryGetValue(call.Callee, out var callee) || !callee.Divergent) continue;
+            diagnostics.Error("PALCS0596", call.Loc,
+                $"`{m.Name}` calls `{callee.Name}`, which is `[Divergent]`: it may not terminate, " +
+                $"so neither may `{m.Name}`. Mark `{m.Name}` `[Divergent]` too, accepting a " +
+                "partial-correctness contract, or give the callee termination measures and " +
+                "drop its `[Divergent]` (doc/divergence-plan.md).");
+        }
+    }
+
     private static void CheckCallCycles(IrProgram program, DiagnosticBag diagnostics)
     {
         var callees = new Dictionary<string, ImmutableHashSet<string>>();
@@ -314,7 +352,8 @@ public static class Check
         // is divergent and cannot compose with its callers. There is no counted-`for`
         // analogue to fall back on here — the measure is a term over the model — so the
         // only two answers are the one the user wrote and a refusal.
-        if (m.Body is not null && m.Decreases is null &&
+        // A `[Divergent]` method is `divergent fn rec`, which needs no measure.
+        if (m.Body is not null && m.Decreases is null && !m.Divergent &&
             Statements(m.Body).SelectMany(Expressions).SelectMany(Subexpressions)
                 .OfType<IrCall>()
                 .Any(c => c.Kind == CalleeKind.Method && c.Callee == m.Name))
@@ -323,9 +362,9 @@ public static class Check
                 "`[Decreases(\"…\")]` naming a term that gets smaller at every recursive " +
                 "call — for a traversal of a recursive class, its model " +
                 "(doc/translation.md R10.7). Without one the translation is divergent and " +
-                "no caller can use it.");
+                "no terminating caller can use it; if that is intended, mark it `[Divergent]`.");
 
-        if (m.Body is not null) CheckBody(m.Body, windowless, diagnostics);
+        if (m.Body is not null) CheckBody(m.Body, windowless, m.Divergent, diagnostics);
     }
 
     private static void CheckLemma(IrMethod m, DiagnosticBag diagnostics)
@@ -407,7 +446,8 @@ public static class Check
     // Bodies
     // -----------------------------------------------------------------------
 
-    private static void CheckBody(IrStmt body, ImmutableHashSet<string> windowless, DiagnosticBag diagnostics)
+    private static void CheckBody(
+        IrStmt body, ImmutableHashSet<string> windowless, bool divergent, DiagnosticBag diagnostics)
     {
         foreach (var stmt in Statements(body))
         {
@@ -453,7 +493,7 @@ public static class Check
                         "`try` (doc/translation.md R19.4).");
                     break;
 
-                case IrWhile { Decreases: null, Counted: null } w:
+                case IrWhile { Decreases: null, Counted: null } w when !divergent:
                     // Belt and braces: Normalize reports this too (PALCS0200), but a
                     // loop reaching Emit without a measure produces a `while` that
                     // cannot compose with its continuation (F2), which is far harder to
@@ -676,6 +716,7 @@ public static class Check
             IrArrayBinarySearch b => [b.Array, b.Start, b.Count, b.Item, b.Comparer],
             IrContents c => [c.Array],
             IrEnumOp e => [e.Source, .. e.Args],
+            IrClassTest e => [e.Source],
             IrSpanCreate sc => [sc.Source, .. new[] { sc.Start, sc.Length }.OfType<IrExpr>()],
             IrSpanWrap sw => [sw.Span, sw.Ctor],
             IrSeqOp s => s.Args,

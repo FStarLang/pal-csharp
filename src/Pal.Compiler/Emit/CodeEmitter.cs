@@ -198,6 +198,12 @@ public sealed class CodeEmitter(
     private IrMethod? _method;
 
     /// <summary>
+    /// D1. The keyword for a function emitted for the current method: its local helpers may
+    /// call what it calls, so a divergent method's helpers are divergent too.
+    /// </summary>
+    private string FnKeyword => _method?.Divergent == true ? "divergent fn" : "fn";
+
+    /// <summary>
     /// R19.3. The exceptions that may escape the innermost enclosing construct, as a
     /// predicate of the exception's binder: the method's <c>[Throws]</c> at the top, and
     /// inside a <c>try</c> its own <c>raises</c>. Innermost last.
@@ -270,25 +276,6 @@ public sealed class CodeEmitter(
         {
             _closedGhostOwner = ghostOwner;
             _objects = [];
-        }
-        else if (_objects is [{ ViewBase: not null }] && SelfCall(method) is { } selfCall)
-        {
-            // R4.10c, the other half. The bracket has one shape, and the two demands are
-            // opposite: a field access needs the invariant *unfolded* and a call on `this`
-            // needs it *folded*, because that is what the callee's contract asks for.
-            // Closing the bracket around the call would be a proof step the emitter
-            // invented — R4.11a's fold has to hold of the state at the fold point, and a
-            // mutator's intermediate state is exactly where it does not (R3.10's `Shift`).
-            // So this is refused, not approximated; before it was emitted, ill-typed, with
-            // no diagnostic at all.
-            diagnostics.Error("PALCS0597", selfCall.Loc,
-                $"`{Unqualify(method.Name, method.DeclaringClass)}` reads a field of " +
-                $"`{method.DeclaringClass}` and also calls " +
-                $"`{Unqualify(selfCall.Callee, method.DeclaringClass)}` on the same object. " +
-                "The field access needs the invariant " +
-                "unfolded and the call needs it folded (doc/translation.md R4.10c), and one " +
-                "body cannot have it both ways. Read the field through the method, or inline " +
-                "the callee.");
         }
 
         // R27.50. Two objects of one class held whole are two objects: said once, on entry,
@@ -451,7 +438,7 @@ public sealed class CodeEmitter(
 
         var name = $"{Names.Function(method.Name)}__split{_outlined.Count}";
         var header = new System.Text.StringBuilder();
-        header.Append("fn ").Append(name);
+        header.Append(FnKeyword).Append(' ').Append(name);
         foreach (var b in plan.Binders) header.Append(' ').Append(b);
         foreach (var (b, _) in parameters) header.Append(' ').Append(b);
         header.Append('\n');
@@ -516,6 +503,24 @@ public sealed class CodeEmitter(
 
             case IrReturn ret:
             {
+                if (method.LendsThis && plan.LentTrade is { } trade)
+                {
+                    LendReturn(ret, method, plan, trade);
+                    return;
+                }
+                if (method.IsConstructor && method.ConstructsLeaf is not null &&
+                    ret.Value is IrVar { Name: Names.This } &&
+                    _slots.TryGetValue(Names.This, out var constructed) &&
+                    constructed.Type is IrClassType concrete && method.ReturnType is IrClassType declared)
+                {
+                    CloseObjects(method, plan, constructed.Binder);
+                    var result = Fresh();
+                    if (UpcastChain(concrete, constructed.Binder, null, null, declared, Names.This, result)
+                        is { Index: not null } indexed)
+                        Line($"{Names.ClassModule(declared.Name)}.{Names.ClassForgetImpl(declared.Name)} {result} {indexed.Index};");
+                    Line(result);
+                    return;
+                }
                 // The value is computed *before* the closing `fold`, because computing it
                 // may read a field and so needs the representation still open; it is
                 // let-bound so that the `fold` can be interposed between the read and the
@@ -716,7 +721,7 @@ public sealed class CodeEmitter(
         // every `new C(…)` is untouched, and allocates the generated leaf. The two are
         // reconciled once, here, by the ordinary upcast (R9.15) -- the same step the reader
         // would get from `C c = new C__impl(…)` written out.
-        var allocated = method.ConstructsLeaf is { } leafName ? new IrClassType(leafName) : built;
+        var allocated = method.ConstructsLeaf is { } leafName ? built with { Name = leafName } : built;
         Construct(method, built, allocated);
     }
 
@@ -738,7 +743,7 @@ public sealed class CodeEmitter(
         // there is nothing between the call and the return -- R9.15d, and the same shape
         // any method returning a class has.
         var statements = method.Body is IrBlock b ? b.Statements : [method.Body!];
-        if (statements is [IrExprStmt { Expr: IrCall chained }, ..])
+        if (statements is [IrExprStmt { Expr: IrCall { ConstructorChain: true } chained }, ..])
         {
             if (statements.Length > 1)
             {
@@ -753,8 +758,18 @@ public sealed class CodeEmitter(
         // object is allocated with every field at its default, and the body is then an
         // ordinary method body over the open representation. R24.7: so does one over a
         // class with a nullable array field, whose `null` the open path knows how to own.
-        if (alloc.Name == built.Name && decl.Recursion is null &&
-            (statements.Any(st => !IsInitialiser(st)) || decl.Fields.Any(f => f.IsNullableArray)))
+        // R9.27d. A window's body may be more than field initialisations (R22.9), so long
+        // as its lent field is a parameter, assigned once at the top level.
+        if (decl.Lent is { } refused && (
+                statements is [IrExprStmt { Expr: IrCall { ConstructorChain: true } }, ..] ||
+                LentArgument(method, refused, statements) is null))
+        {
+            diagnostics.Error("PALCS0867", method.Loc,
+                $"`[Lent]` on `{decl.Name}` is not translated here: its constructor must assign " +
+                $"`{refused.Name}` a parameter, among field initialisations only (doc/translation.md R9.24).");
+            return;
+        }
+        if (RequiresOpenConstruction(decl, method.Body))
         {
             ConstructOpen(method, decl, alloc, statements);
             return;
@@ -810,7 +825,9 @@ public sealed class CodeEmitter(
                        + " = " + value);
         }
 
-        Line($"let {Names.Result} = B.alloc #{PulseEmitter.RegionRaw(alloc)} ({{ {string.Join("; ", fields)} }});");
+        // R9.24. A lent window's record goes in a cell its reference carries beside the owner.
+        var allocated = decl.Lent is null ? Names.Result : FreshValue("cell");
+        Line($"let {allocated} = B.alloc #{PulseEmitter.RegionRaw(alloc)} ({{ {string.Join("; ", fields)} }});");
         // R10.6b. `new` never returns null in C#, and under R10.2 that is a *typing*
         // obligation rather than a fact about the encoding: the constructor returns
         // `class_C`, the non-null refinement, while `B.alloc` returns `class_C__opt`.
@@ -818,7 +835,14 @@ public sealed class CodeEmitter(
         // applied to the `pts_to` the allocation just produced. The emitter is not
         // inventing a proof here — it is discharging, once and uniformly, the C#
         // guarantee that the surface type already states.
-        Line($"B.pts_to_not_null {Names.Result};");
+        Line($"B.pts_to_not_null {allocated};");
+        if (decl.Lent is { } lent)
+        {
+            var module = Names.ClassModule(decl.Name);
+            Line($"let {Names.Result} = {{ {module}.{Names.LentOwner(lent.Name)} = {initialisers[lent.Name]}; " +
+                 $"{module}.{Names.LentCell} = {allocated} }};");
+            Line($"rewrite each {allocated} as {PulseEmitter.Cell(decl, Names.Result)};");
+        }
 
         if (decl.IsPlain)
         {
@@ -850,7 +874,7 @@ public sealed class CodeEmitter(
             // R9.16. The conversion keeps the index, and a *returned* reference wants the
             // plain invariant -- which is what this constructor's own postcondition, and
             // every `new C(…)` in the program, is written against.
-            if (UpcastChain(alloc.Name, Names.Result, null, null, built, Names.This, up)
+            if (UpcastChain(built with { Name = alloc.Name }, Names.Result, null, null, built, Names.This, up)
                 is { Index: not null } ix)
                 Line($"{Names.ClassModule(built.Name)}.{Names.ClassForgetImpl(built.Name)} " +
                      $"{up} {ix.Index};");
@@ -861,10 +885,48 @@ public sealed class CodeEmitter(
     }
 
 
-    private static bool IsInitialiser(IrStmt stmt) => stmt is
-        IrAssign { Target: IrField { Receiver: IrVar { Name: Names.This } } } or
-        IrLocalDecl { Init: not null } or
-        IrBlock { Statements.IsEmpty: true };
+    /// <summary>
+    /// R9.24. The parameter a window's constructor lends it: the one its lent field is
+    /// assigned, by a top-level statement that is the field's only assignment.
+    /// </summary>
+    private static IrVar? LentArgument(IrMethod method, IrFieldDecl lent, ImmutableArray<IrStmt> statements)
+    {
+        IrVar? found = null;
+        foreach (var st in statements)
+            if (st is IrAssign { Target: IrField { Receiver: IrVar { Name: Names.This } } lf, Value: IrVar v } &&
+                lf.Field == lent.Name && method.Parameters.Any(p => p.Name == v.Name))
+            {
+                if (found is not null) return null;
+                found = v;
+            }
+        if (found is null) return null;
+        var writes = statements.SelectMany(Check.Statements).OfType<IrAssign>()
+            .Count(a => a.Target is IrField { Receiver: IrVar { Name: Names.This } } f && f.Field == lent.Name);
+        var rebound = statements.SelectMany(Check.Statements).OfType<IrAssign>()
+            .Any(a => a.Target is IrVar t && t.Name == found.Name);
+        return writes == 1 && !rebound ? found : null;
+    }
+
+    internal static bool RequiresOpenConstruction(IrClass declaration, IrStmt? body)
+    {
+        if (declaration.Recursion is not null) return false;
+        if (declaration.Fields.Any(f => f.IsNullableArray)) return true;
+        var initialized = false;
+        foreach (var statement in body is IrBlock block ? block.Statements : body is null ? [] : [body])
+        {
+            if (statement is IrAssign { Target: IrField { Receiver: IrVar { Name: Names.This } } } assignment)
+            {
+                if (Check.Subexpressions(assignment.Value).Any(e => e is IrVar { Name: Names.This })) return true;
+                initialized = true;
+            }
+            else if (statement is IrLocalDecl { Init: not null } local && !initialized &&
+                     !Check.Subexpressions(local.Init).Any(e => e is IrVar { Name: Names.This }))
+                continue;
+            else if (statement is not IrBlock { Statements.IsEmpty: true })
+                return true;
+        }
+        return false;
+    }
 
     /// <summary>
     /// R22.9. The constructor of C#'s own semantics: allocate with every field at its
@@ -969,7 +1031,7 @@ public sealed class CodeEmitter(
             $"pure (None? {res} ==> ({string.Join(" /\\ ", normal)})) ** " +
             $"pure (Some? {res} ==> (let {ex} = Some?.v {res} in {string.Join(" \\/ ", thrown)}))";
         var helper = $"catch_{_try++}";
-        Line($"fn {helper} ()");
+        Line($"{FnKeyword} {helper} ()");
         _indent++;
         Line($"requires {inv} {obj} {m}");
         Line($"returns {res}: option exn");
@@ -1063,6 +1125,16 @@ public sealed class CodeEmitter(
             diagnostics.Unsupported(method.Loc, "A `return` in a constructor");
             return;
         }
+        var standIns = decl.Fields.Where(f => f.Type is IrArrayType && !f.IsNullableArray ||
+            f.Type is IrUserSpecType type && Frontend.Sorted.IsComparer(type)).Select(f => f.Name).ToArray();
+        if (standIns.Length > 0 && CallBeforeStandInsInitialized(statements, standIns, []) is { } early)
+        {
+            diagnostics.Unsupported(early.Loc,
+                "A constructor call on `this` before its non-null resource fields are initialized",
+                "The allocate-first representation uses temporary stand-ins for these fields; " +
+                "a call must not observe them in place of CLR null values.");
+            return;
+        }
         // A user-bound pure witness may have no default inhabitant. Use its
         // explicit, effect-free leading initialization rather than fabricating one.
         // These initializers cannot observe this object before allocation.
@@ -1082,10 +1154,19 @@ public sealed class CodeEmitter(
             }
         }
         var assigned = Assigned(statements);
+        var lentArgument = decl.Lent is { } lentField ? LentArgument(method, lentField, statements) : null;
         var fields = new List<string>();
         foreach (var (field, i) in decl.Fields.Select((f, i) => (f, i)))
         {
             string value;
+            // R9.27d. The lent field starts as the parameter the body assigns it: the window
+            // is the owner's from allocation on, and the assignment then writes what is there.
+            if (lentArgument is not null && field.IsLent)
+            {
+                fields.Add((i == 0 ? Names.ClassProjection(decl.Name, field.Name) : Names.Field(field.Name))
+                           + " = " + Expr(lentArgument));
+                continue;
+            }
             if (initialWitnesses.TryGetValue(field.Name, out var initialWitness))
             {
                 value = Expr(initialWitness);
@@ -1137,8 +1218,17 @@ public sealed class CodeEmitter(
             fields.Add((i == 0 ? Names.ClassProjection(decl.Name, field.Name) : Names.Field(field.Name))
                        + " = " + value);
         }
-        Line($"let {Names.Result} = B.alloc #{PulseEmitter.RegionRaw(alloc)} ({{ {string.Join("; ", fields)} }});");
-        Line($"B.pts_to_not_null {Names.Result};");
+        // R9.24. A lent window's record goes in a cell its reference carries beside the owner.
+        var allocated = lentArgument is null ? Names.Result : FreshValue("cell");
+        Line($"let {allocated} = B.alloc #{PulseEmitter.RegionRaw(alloc)} ({{ {string.Join("; ", fields)} }});");
+        Line($"B.pts_to_not_null {allocated};");
+        if (lentArgument is not null)
+        {
+            var module = Names.ClassModule(decl.Name);
+            Line($"let {Names.Result} = {{ {module}.{Names.LentOwner(decl.Lent!.Name)} = {Expr(lentArgument)}; " +
+                 $"{module}.{Names.LentCell} = {allocated} }};");
+            Line($"rewrite each {allocated} as {PulseEmitter.Cell(decl, Names.Result)};");
+        }
         foreach (var k in RegionsOf(decl))
             Line($"{Frontend.Region.Module}.empty #{PulseEmitter.RegionRaw(k)} ();");
 
@@ -1473,6 +1563,40 @@ public sealed class CodeEmitter(
     };
 
     /// <summary>
+    /// The first statement that may call a method on <c>this</c> while a stand-in field
+    /// is not yet assigned on its path. Blocks and branches are followed path by path;
+    /// any other statement is checked as a whole against what precedes it.
+    /// </summary>
+    private static IrStmt? CallBeforeStandInsInitialized(
+        IEnumerable<IrStmt> statements, string[] standIns, HashSet<string> initialized)
+    {
+        static bool CallsThis(IEnumerable<IrExpr> exprs) => exprs.SelectMany(Check.Subexpressions)
+            .Any(e => e is IrCall { HasReceiver: true, Args: [IrVar { Name: Names.This }, ..] });
+        var init = new HashSet<string>(initialized);
+        foreach (var s in statements)
+        {
+            if (standIns.All(init.Contains)) return null;
+            switch (s)
+            {
+                case IrBlock b:
+                    if (CallBeforeStandInsInitialized(b.Statements, standIns, init) is { } inBlock) return inBlock;
+                    break;
+                case IrIf i:
+                    if (CallsThis([i.Cond])) return s;
+                    if (CallBeforeStandInsInitialized([i.Then], standIns, init) is { } inThen) return inThen;
+                    if (i.Else is { } e && CallBeforeStandInsInitialized([e], standIns, init) is { } inElse) return inElse;
+                    break;
+                default:
+                    if (CallsThis(Check.Statements(s).SelectMany(Check.Expressions))) return s;
+                    break;
+            }
+            if (Assigned(s) is not { } assigned) return null;
+            init.UnionWith(assigned);
+        }
+        return null;
+    }
+
+    /// <summary>
     /// R22.9. The fields assigned on every path through <paramref name="statements"/> that
     /// completes normally; <c>null</c> when no path does.
     /// </summary>
@@ -1524,6 +1648,9 @@ public sealed class CodeEmitter(
         _slots.Values.Any(s => s.Kind is SlotKind.Object && s.Binder == text) ||
         // R10.6c. A call's result is held under the binder the call bound it to.
         _objectResults.Contains(text);
+
+    /// <summary>R9.25. Windows lent their lender's invariant: the lender's binder, and the window's record.</summary>
+    private readonly Dictionary<string, (string Lender, string Index, string? LenderIndex, string? LenderView)> _lentWindows = new(StringComparer.Ordinal);
 
     /// <summary>R10.6c. Binders that a call produced an object under.</summary>
     private readonly HashSet<string> _objectResults = new(StringComparer.Ordinal);
@@ -1616,7 +1743,7 @@ public sealed class CodeEmitter(
         writesRecord |= reopened;
 
         var record = FreshValue("rep");
-        var recordResource = $"B.pts_to {receiver.Binder} {receiver.PermArg}{record}";
+        var recordResource = $"B.pts_to {Cell(receiver.Type, receiver.Binder)} {receiver.PermArg}{record}";
         resources.Add(recordResource);
         if (writesRecord) existentials.Add(record);
         else fixedNames.Add((record, recordResource));
@@ -1630,7 +1757,7 @@ public sealed class CodeEmitter(
             framed.Fields.Where(f => !loopAssigned.Contains(f.Name)).ToList() is { Count: > 0 } kept)
         {
             var before = FreshValue("rep");
-            Line($"with {before}. assert (B.pts_to {receiver.Binder} {receiver.PermArg}{before});");
+            Line($"with {before}. assert (B.pts_to {Cell(receiver.Type, receiver.Binder)} {receiver.PermArg}{before});");
             foreach (var f in kept)
             {
                 var proj = Names.ClassProjection(klass.Name, f.Name);
@@ -1728,7 +1855,7 @@ public sealed class CodeEmitter(
                 // R27.25. A written record is read in a measure as `!this` is.
                 if (writesRecord)
                     measureScope.Bind($"{Names.This}.{f.Name}", new Term(
-                        $"(B.op_Bang {receiver.Binder}).{Names.ClassProjection(klass.Name, f.Name)}",
+                        $"(B.op_Bang {Cell(receiver.Type, receiver.Binder)}).{Names.ClassProjection(klass.Name, f.Name)}",
                         TermKind.Other, f.Type));
                 continue;
             }
@@ -1803,7 +1930,7 @@ public sealed class CodeEmitter(
                     new Term(projection, MethodPlan.KindOf(f.Type), f.Type), !writesRecord);
                 if (writesRecord && RegionsOf(decl).Any())
                     measureScope.Bind($"{Names.This}.{f.Name}", new Term(
-                        $"(B.op_Bang {receiver.Binder}).{Names.ClassProjection(klass.Name, f.Name)}",
+                        $"(B.op_Bang {Cell(receiver.Type, receiver.Binder)}).{Names.ClassProjection(klass.Name, f.Name)}",
                         MethodPlan.KindOf(f.Type), f.Type));
             }
         }
@@ -2023,7 +2150,7 @@ public sealed class CodeEmitter(
         else if (operand is IrCall { Kind: CalleeKind.Method } call) { impl = Fresh(); Call(call, impl); }
         else { impl = Fresh(); Line($"let {impl} = {Expr(operand)};"); }
 
-        return UpcastChain(derived!, impl, from, held, target, name, binder);
+        return UpcastChain((IrClassType)operand.Type!, impl, from, held, target, name, binder);
     }
 
     /// <summary>
@@ -2032,24 +2159,34 @@ public sealed class CodeEmitter(
     /// walks the very same chain.
     /// </summary>
     private Slot? UpcastChain(
-        string derived, string impl, string? from, string? held,
+        IrClassType derived, string impl, string? from, string? held,
         IrClassType target, string name, string binder)
     {
-        if (Ancestors(derived, target.Name) is not { } chain) return null;
+        if (Ancestors(derived.Name, target.Name) is not { } chain) return null;
+        var hierarchy = new IrHierarchy(classes?.Values ?? []);
         Slot? slot = null;
         var current = derived;
         for (var i = 0; i < chain.Length; i++)
         {
             var last = i == chain.Length - 1;
             var step = last ? binder : Fresh();
-            slot = UpcastStep(current, impl, from, new IrClassType(chain[i]), last ? name : step, step, held);
+            var parent = hierarchy.Parent(current)
+                ?? throw new InvalidOperationException($"Missing parent for {current}");
+            slot = UpcastStep(current.Name, impl, from, parent, last ? name : step, step, held);
             impl = step;
             from = slot.Index;
             held = slot.PreModel;
-            current = chain[i];
+            current = parent;
         }
         return slot;
     }
+
+    /// <summary>
+    /// R9.27. Whether a conversion from <paramref name="derived"/> to <paramref name="root"/>
+    /// is the current knot override building an object of its own class.
+    /// </summary>
+    private bool SelfUp(string derived, string root) =>
+        _method is { } m && MethodPlan.IsKnotOverride(m) && m.DeclaringClass == derived && m.Overrides == root;
 
     /// <summary>R9.15, one edge: from <paramref name="derived"/> to its immediate base.</summary>
     /// <param name="held">
@@ -2110,9 +2247,16 @@ public sealed class CodeEmitter(
         // is what a later caller's implicit is instantiated with; binding it here is what
         // keeps the base's own vocabulary applicable to it afterwards.
         var basis = FreshValue(target.Name);
-        Line($"let {basis} : erased ({Names.ClassModule(target.Name)}.{Names.ClassModel(target.Name)}) = " +
+        Line($"let {basis} : erased ({Types.Applied($"{Names.ClassModule(target.Name)}.{Names.ClassModel(target.Name)}", target.TypeArguments)}) = " +
              $"hide ({mod}.{Names.ClassForget(derived)} {own});");
         Line($"fold ({mod}.{Names.ClassAsBase(derived, target.Name)} {impl} (reveal {basis}));");
+        // R9.27. An override filling a knot slot is part of its own class's vtable, so it
+        // makes an object of that class through the `up` it was handed, not the vtable.
+        if (SelfUp(derived, target.Name))
+        {
+            Line($"let {binder} = {Names.ClassModule(target.Name)}.{Names.ClassPackUp(target.Name)} {Names.Up} {impl};");
+            return new Slot(name, target, SlotKind.Object, binder) { Index = $"(hide ({Names.Up} {impl}))", PreModel = basis };
+        }
         Line($"let {binder} = {Names.VtblModule(derived)}." +
              $"{Names.UpcastToAt(derived, target.Name)} {impl};");
 
@@ -2144,7 +2288,7 @@ public sealed class CodeEmitter(
         if (held is null) return null;
         var basis = FreshValue(target.Name);
         var forgotten = $"({mod}.{Names.ClassForget(derived)} (reveal {held}))";
-        Line($"let {basis} : erased ({Names.ClassModule(target.Name)}.{Names.ClassModel(target.Name)}) = " +
+        Line($"let {basis} : erased ({Types.Applied($"{Names.ClassModule(target.Name)}.{Names.ClassModel(target.Name)}", target.TypeArguments)}) = " +
              $"hide {forgotten};");
         Line($"rewrite each {forgotten} as (reveal {basis});");
         return basis;
@@ -2185,6 +2329,13 @@ public sealed class CodeEmitter(
                 "` is not one of `" + Lookup(source.Name)?.Type + "`'s.");
             return;
         }
+        DowncastChain(d.Loc, d.Name, target, obj, binder);
+    }
+
+    /// <summary>R9.16 and R9.18. The chain of one-edge casts from <paramref name="obj"/> down to <paramref name="target"/>.</summary>
+    private void DowncastChain(IrLoc loc, string name, IrClassType target, Slot obj, string binder)
+    {
+        if (Ancestors(target.Name, ((IrClassType)obj.Type).Name) is not { } up) return;
 
         // R9.18, mirroring R9.15's chain: a cast across several levels is the composition
         // of the one-level casts, applied from the base downwards. Each recovers one
@@ -2193,14 +2344,14 @@ public sealed class CodeEmitter(
         for (var i = up.Length - 2; i >= 0; i--)
         {
             var step = Fresh();
-            if (DowncastStep(d.Loc, obj, new IrClassType(up[i]), step, step) is not { } mid) return;
+            if (DowncastStep(loc, obj, new IrClassType(up[i]), step, step) is not { } mid) return;
             _slots[step] = mid;
             _objectLocals.Add(mid);
             obj = mid;
         }
 
-        if (DowncastStep(d.Loc, obj, target, d.Name, binder) is not { } local) return;
-        _slots[d.Name] = local;
+        if (DowncastStep(loc, obj, target, name, binder) is not { } local) return;
+        _slots[name] = local;
         _objectLocals.Add(local);
     }
 
@@ -2279,6 +2430,58 @@ public sealed class CodeEmitter(
         _slots[obj.Name] = plain;
         for (var i = 0; i < _objectLocals.Count; i++)
             if (_objectLocals[i].Binder == obj.Binder) _objectLocals[i] = plain;
+    }
+
+    /// <summary>R9.23. Records the object record a slot has just been indexed at.</summary>
+    private void Reindex(Slot obj, string index)
+    {
+        var known = obj with { Index = index };
+        if (_slots.TryGetValue(obj.Name, out var named) && named.Binder == obj.Binder) _slots[obj.Name] = known;
+        for (var i = 0; i < _objectLocals.Count; i++)
+            if (_objectLocals[i].Binder == obj.Binder) _objectLocals[i] = known;
+    }
+
+    /// <summary>
+    /// R9.23. Leaves converted to a base for a call that kept their index (see
+    /// <see cref="CallCore"/>), to be cast back once it returns.
+    /// </summary>
+    private readonly List<(IrLoc Loc, string Name, IrClassType Leaf, string Temp)> _recasts = [];
+
+    /// <summary>
+    /// R9.23. Whether R9.16's chain from <paramref name="obj"/> down to
+    /// <paramref name="target"/> is provable: each edge needs the record its upcast kept,
+    /// as <see cref="DowncastStep"/> checks. One that is not is left cast (PALCS0548).
+    /// </summary>
+    private bool Recastable(Slot obj, IrClassType target)
+    {
+        if (classes is null || Ancestors(target.Name, ((IrClassType)obj.Type).Name) is not { } up) return false;
+        var (index, sub) = (obj.Index, obj.Sub);
+        for (var i = up.Length - 2; i >= -1; i--)
+        {
+            var step = i >= 0 ? up[i] : target.Name;
+            if (!classes.TryGetValue(step, out var c)) return false;
+            if (c.IsAbstract ? sub is null : index is null) return false;
+            index = c.IsAbstract ? sub : null;
+            sub = null;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// R9.23. Casts back what a call was handed at a base type. The call held the object
+    /// at its record, so the cast is R9.16's checked one, justified by the same index that
+    /// the conversion made; the C# name is rebound to the leaf it named before.
+    /// </summary>
+    private void Recast(int mark)
+    {
+        for (var k = mark; k < _recasts.Count; k++)
+        {
+            var (loc, name, leaf, temp) = _recasts[k];
+            if (SlotByBinder(temp) is not { Kind: SlotKind.Object } obj) continue;
+            _slots[obj.Name] = obj;
+            DowncastChain(loc, name, leaf, obj, Fresh());
+        }
+        _recasts.RemoveRange(mark, _recasts.Count - mark);
     }
 
     /// <summary>
@@ -2382,18 +2585,6 @@ public sealed class CodeEmitter(
         klass is not null && name.StartsWith(klass + "_", StringComparison.Ordinal)
             ? name[(klass.Length + 1)..]
             : name;
-
-    /// <summary>
-    /// R4.10c. A call on the receiver from inside one of its own methods, if there is one.
-    /// </summary>
-    private static IrCall? SelfCall(IrMethod method) =>
-        method.Body is null ? null
-        : Check.Statements(method.Body)
-            .SelectMany(Check.Expressions)
-            .SelectMany(Check.Subexpressions)
-            .OfType<IrCall>()
-            .FirstOrDefault(c => c is { HasReceiver: true, Args: [IrVar { Name: var n }, ..] }
-                                 && n == Names.This);
 
     private static string Unfold(Slot obj) => obj.Heaps.IsEmpty
         ? $"unfold {Inv((IrClassType)obj.Type)} {obj.Binder} {obj.PermArg}{obj.PreModel}"
@@ -2620,6 +2811,7 @@ public sealed class CodeEmitter(
 
     /// <summary>R27.13. The heaps the last <see cref="ModelWitness"/> read the regions at.</summary>
     private ImmutableArray<string> _witnessHeaps = [];
+    private bool _ghostWitness;
 
     /// <summary>
     /// R4.10's fold/unfold bracket, opened. R9.14: an <c>override</c> is handed its
@@ -2630,7 +2822,13 @@ public sealed class CodeEmitter(
     private void OpenReceiver(Slot obj)
     {
         var klass = (IrClassType)obj.Type;
-        if (obj.ViewBase is not { } b) { Line(Unfold(obj) + ";"); return; }
+        if (obj.ViewBase is not { } b)
+        {
+            Line(Unfold(obj) + ";");
+            if (classes?.TryGetValue(klass.Name, out var recursive) == true && recursive.Recursion is not null)
+                Line($"{Names.ClassModule(klass.Name)}.{Names.ClassElimCons(klass.Name)} {obj.Binder} #{obj.Fraction ?? "1.0R"};");
+            return;
+        }
 
         Line($"unfold {Names.ClassModule(klass.Name)}." +
              $"{Names.ClassAsBase(klass.Name, b)} {obj.Binder} {obj.PermArg}{obj.PreModel};");
@@ -2715,6 +2913,11 @@ public sealed class CodeEmitter(
     private void DropLocals(string? returned, int from = 0, string? ownedBy = null,
         ImmutableArray<(string Field, string Projection)> owned = default)
     {
+        // R9.25. A lent window never given back gives its lender back as it goes, so that
+        // what it was lent is dropped (or kept, if a parameter) as the lender's own.
+        foreach (var window in _objectLocals.Skip(from)
+                     .Where(l => l.Binder != returned && l.Index is not null && _lentWindows.ContainsKey(l.Binder)).ToList())
+            GiveBack(window);
         foreach (var local in _objectLocals.Skip(from))
         {
             if (local.Binder == returned) continue;
@@ -2792,6 +2995,20 @@ public sealed class CodeEmitter(
     private void Reopen(Slot self, ImmutableArray<IrClassType>? heaps)
     {
         var klass = (IrClassType)self.Type;
+        if (self.ViewBase is { } basis)
+        {
+            var model = self.PreModel!;
+            var view = $"{Names.ClassModule(klass.Name)}.{Names.ClassAsBase(klass.Name, basis)}";
+            if (self.PostModel != self.PreModel)
+            {
+                model = FreshValue(basis);
+                Line($"with {model}. assert ({view} {self.Binder} {self.PermArg}{model});");
+            }
+            Line($"unfold ({view} {self.Binder} {self.PermArg}{model});");
+            Line($"with {self.OwnModel}. assert ({Inv(klass)} {self.Binder} {self.PermArg}{self.OwnModel});");
+            Line($"unfold ({Inv(klass)} {self.Binder} {self.PermArg}{self.OwnModel});");
+            return;
+        }
         if (heaps is { } regions)
         {
             var m = FreshValue(klass.Name);
@@ -2863,6 +3080,18 @@ public sealed class CodeEmitter(
             foreach (var field in _fieldOpen.Keys.ToList()) CloseFieldRegion(field, forget: false);
         {
             var klass = (IrClassType)obj.Type;
+            if (obj.ViewBase is null &&
+                classes?.TryGetValue(klass.Name, out var recursive) == true && recursive.Recursion is not null)
+            {
+                Line($"{Names.ClassModule(klass.Name)}.{Names.ClassIntro(klass.Name)} {obj.Binder} #{obj.Fraction ?? "1.0R"};");
+                if (obj.PostModel == obj.PreModel)
+                {
+                    var model = FreshValue("model");
+                    Line($"with {model}. assert ({Inv(klass)} {obj.Binder} {obj.PermArg}{model});");
+                    Line($"rewrite each {model} as (reveal {obj.PreModel});");
+                }
+                return;
+            }
             // R4.11a. A read-only method re-folds at the binder it was handed; under a
             // view (R9.14) that binder names the class's *own* model, which the opening
             // `with` introduced, and the view closes at the base model it was given.
@@ -2901,9 +3130,14 @@ public sealed class CodeEmitter(
             // satisfy the base's postcondition: the base's model of the post-state *is*
             // the forgetting of this class's model of it.
             var post = Fresh();
-            Line($"let {post} = {witness};");
-            Line($"fold {Inv(klass)} {obj.Binder} {obj.PermArg}{post};");
-            CloseView(obj, $"({Names.ClassModule(klass.Name)}.{Names.ClassForget(klass.Name)} {post})");
+            var modelType = TypeSubstitution.Apply(decl.ModelType, TypeSubstitution.Bind(decl, klass));
+            Line($"let {post} : erased ({Types.Render(modelType)}) = hide ({witness});");
+            Line($"fold {Inv(klass)} {obj.Binder} {obj.PermArg}(reveal {post});");
+            var basis = new IrHierarchy(classes.Values).View(klass, obj.ViewBase)!;
+            var baseModel = FreshValue(basis.Name);
+            Line($"let {baseModel} : erased ({Types.Applied($"{Names.ClassModule(basis.Name)}.{Names.ClassModel(basis.Name)}", basis.TypeArguments)}) = " +
+                 $"hide ({Names.ClassModule(klass.Name)}.{Names.ClassForget(klass.Name)} (reveal {post}));");
+            CloseView(obj, $"(reveal {baseModel})");
         }
     }
 
@@ -2923,7 +3157,10 @@ public sealed class CodeEmitter(
     private string ModelWitness(IrClass decl, Slot obj)
     {
         var raw = Fresh();
-        Line($"let {raw} = B.op_Bang {obj.Binder};");
+        // R9.27. In a ghost context the representation is named, not read.
+        Line(_ghostWitness
+            ? $"with {raw}. assert (B.pts_to {PulseEmitter.Cell(decl, obj.Binder)} #{obj.Fraction ?? "1.0R"} {raw});"
+            : $"let {raw} = B.op_Bang {PulseEmitter.Cell(decl, obj.Binder)};");
 
         var scope = new SpecScope();
         foreach (var field in decl.Fields)
@@ -3074,6 +3311,100 @@ public sealed class CodeEmitter(
     private readonly List<(int Depth, string Text, Slot? Owner)> _unlends = [];
     private readonly HashSet<string> _nominalSnapshots = [];
     private readonly Dictionary<string, Slot> _castSources = [];
+
+    /// <summary>R9.22. A runtime type test's result binder, the module defining its downcast, and its edge.</summary>
+    private sealed record ClassTestResult(string Result, string Host, IrClassType From, IrClassType Target, Slot Source, string Model);
+    private readonly Dictionary<string, ClassTestResult> _classTestResults = [];
+    private readonly Dictionary<string, ClassTestResult> _classTests = [];
+
+    private static string TypeArgs(IrClassType t) => string.Concat(t.TypeArguments.Select(a => $" #{Types.Atom(a)}"));
+
+    /// <summary>R9.22. Names the option the test returned, then opens the postcondition at it.</summary>
+    private void UnfoldClassTest(ClassTestResult tested, string source, string option)
+    {
+        var perm = FreshValue("p");
+        var model = FreshValue("m");
+        Line($"rewrite each {tested.Result} as {option};");
+        var post = $"{tested.Host}.{Names.TryDowncastPost(tested.Target.Name, tested.From.Name)}{TypeArgs(tested.Target)} " +
+            $"{source} {perm} {model} {option}";
+        Line($"with {perm} {model}. assert ({post});");
+        Line($"unfold ({post});");
+    }
+
+    /// <summary>
+    /// R9.22. One step of a runtime type test on a hierarchy reference (see
+    /// <see cref="IrClassTest"/>). The test is <c>try_from</c>; which case it took is read
+    /// off its option, and the branch that passed gives the base reference back with
+    /// <c>restore</c>.
+    /// </summary>
+    private string ClassTest(IrClassTest ct)
+    {
+        switch (ct.Op)
+        {
+            case ClassTestKind.Matches:
+            {
+                var from = (IrClassType)ct.Source.Type!;
+                if (Lookup(ct.Source.Name) is not { Kind: SlotKind.Object, Index: null, Sub: null, ViewBase: null } source)
+                {
+                    diagnostics.Error("PALCS0866", ct.Loc,
+                        $"A runtime type test needs `{ct.Source.Name}` to own its object at its own class's invariant.");
+                    return "false";
+                }
+                if (classes is null || !classes.TryGetValue(ct.Target.Name, out var declaration) ||
+                    declaration.BaseClass != from.Name)
+                {
+                    diagnostics.Error("PALCS0866", ct.Loc,
+                        $"`{ct.Target.Name}` is not a translated subclass of `{from.Name}`.");
+                    return "false";
+                }
+                if (!declaration.IsAbstract && methods is not null &&
+                    !IrHierarchy.VtableDefaults(declaration, methods.Values).IsEmpty)
+                {
+                    diagnostics.Error("PALCS0866", ct.Loc,
+                        $"`{ct.Target.Name}`'s methods need a default value of a type parameter the base " +
+                        "reference does not determine, so a runtime test cannot recover its vtable.");
+                    return "false";
+                }
+                var host = declaration.IsAbstract ? Names.ClassModule(ct.Target.Name) : Names.VtblModule(ct.Target.Name);
+                var model = FreshValue(ct.Source.Name);
+                Line($"with {model}. assert ({source.Resource(model)});");
+                var k = Fresh();
+                Line($"let {k} = {host}.{Names.TryDowncastFrom(ct.Target.Name, from.Name)}{TypeArgs(ct.Target)} {source.Binder};");
+                _classTestResults[ct.Source.Name] = new ClassTestResult(k, host, from, ct.Target, source, model);
+                return $"(Some? {k})";
+            }
+            case ClassTestKind.Miss:
+            {
+                // The arm that passed may have ended the method; this one holds the base reference.
+                var tested = _classTestResults[ct.Source.Name];
+                _slots[ct.Source.Name] = tested.Source;
+                UnfoldClassTest(tested, tested.Source.Binder, "None");
+                return "()";
+            }
+            case ClassTestKind.Close when ct.Derived is { } derived && _castSources.TryGetValue(derived, out var saved):
+            {
+                var tested = _classTests[derived];
+                var held = Lookup(derived)!;
+                Line($"{tested.Host}.{Names.RestoreTo(tested.Target.Name, tested.From.Name)}{TypeArgs(tested.Target)} " +
+                     $"{saved.Binder} {held.Binder};");
+                // A shared reference's model cannot have moved, but `restore` hands the base
+                // back at the derived model forgotten; say which model that is.
+                if (saved.Fraction is not null)
+                {
+                    var back = FreshValue(ct.Source.Name);
+                    Line($"with {back}. assert ({saved.Resource(back)});");
+                    Line($"rewrite ({saved.Resource(back)}) as ({saved.Resource(tested.Model)});");
+                }
+                _slots.Remove(derived);
+                _slots[ct.Source.Name] = saved;
+                _castSources.Remove(derived);
+                return "()";
+            }
+            default:
+                diagnostics.Error("PALCS0866", ct.Loc, "This runtime type test step has no open test to close.");
+                return "()";
+        }
+    }
     private int _statementDepth;
 
     private void Statement(IrStmt stmt, MethodPlan plan)
@@ -3207,6 +3538,22 @@ public sealed class CodeEmitter(
                 return;
             }
 
+            // R9.22. The branch where a runtime type test passed: the option the test
+            // returned is the derived object, and the base reference is lent to it.
+            case IrLocalDecl { Type: IrClassType derivedType, Init: IrClassTest { Op: ClassTestKind.Open } open } d
+                when _classTestResults.TryGetValue(open.Source.Name, out var tested):
+            {
+                var sourceSlot = Lookup(open.Source.Name)!;
+                var binder = Names.Local(d.Name);
+                Line($"let {binder} = Some?.v {tested.Result};");
+                UnfoldClassTest(tested, sourceSlot.Binder, $"(Some {binder})");
+                _slots.Remove(open.Source.Name);
+                _castSources[d.Name] = sourceSlot;
+                _classTests[d.Name] = tested;
+                _slots[d.Name] = new Slot(d.Name, derivedType, SlotKind.Object, binder) { Fraction = sourceSlot.Fraction };
+                return;
+            }
+
             case IrLocalDecl { Type: IrClassType target, Init: IrEnumOp { Op: EnumOpKind.OpenMatch, Source: IrVar ev } } d
                 when ev.Type is IrEnumerableType { CastTarget: not null } enumerable:
             {
@@ -3312,7 +3659,8 @@ public sealed class CodeEmitter(
                 if (d.Init is IrCall { Kind: CalleeKind.Method } call) Call(call, binder);
                 else Line($"let {binder} = {Expr(d.Init)};");
 
-                var local = new Slot(d.Name, oc, SlotKind.Object, binder);
+                var local = new Slot(d.Name, oc, SlotKind.Object, binder)
+                    { Index = _lentWindows.TryGetValue(binder, out var lentAt) ? lentAt.Index : null };
                 _slots[d.Name] = local;
                 _objectLocals.Add(local);
                 return;
@@ -3854,8 +4202,8 @@ public sealed class CodeEmitter(
                     FieldRegionWritten(wc);
                     return;
                 }
-                Line($"let {wcur} = B.op_Bang {wobj.NonNull};");
-                Line($"B.op_Colon_Equals {wobj.NonNull} " +
+                Line($"let {wcur} = B.op_Bang {Cell(wobj.Type, wobj.NonNull)};");
+                Line($"B.op_Colon_Equals {Cell(wobj.Type, wobj.NonNull)} " +
                      $"({{ {wcur} with {Names.ClassProjection(wc.Name, wfield.Field)} = {wvalue} }});");
                 return;
             }
@@ -3915,7 +4263,7 @@ public sealed class CodeEmitter(
                 else
                     value = Inject(FieldType(oc, field.Field), a.Value, Expr(a.Value));
                 var current = Fresh();
-                Line($"let {current} = B.op_Bang {obj.NonNull};");
+                Line($"let {current} = B.op_Bang {Cell(obj.Type, obj.NonNull)};");
                 if (FieldType(oc, field.Field) is IrArrayType fat)
                 {
                     // R22.12. The object owns the array a field holds, so replacing the
@@ -3951,7 +4299,7 @@ public sealed class CodeEmitter(
                     if (fdecl.IsNullableArray && a.Value is not IrNull && !IsNullableArray(a.Value))
                         Line($"NA.intro {value};");
                 }
-                Line($"B.op_Colon_Equals {obj.NonNull} " +
+                Line($"B.op_Colon_Equals {Cell(obj.Type, obj.NonNull)} " +
                      $"({{ {current} with {Names.ClassProjection(oc.Name, field.Field)} = {value} }});");
                 return;
             }
@@ -4386,7 +4734,7 @@ public sealed class CodeEmitter(
                 && !later.Any(e => e is IrStmtExpr or IrRaise);
             if (!readOnly) continue;
             var t = Fresh();
-            Line($"let {t} = B.op_Bang {obj.NonNull};");
+            Line($"let {t} = B.op_Bang {Cell(obj.Type, obj.NonNull)};");
             texts[i] = $"{t}.{Names.ClassProjection(oc.Name, f.Field)}";
         }
         return texts;
@@ -5087,7 +5435,7 @@ public sealed class CodeEmitter(
         var rep = FreshValue("rep");
         var heaps = RegionsOf(decl).Select(k => (k, FreshValue(Frontend.Region.HeapBinder(k.Name)))).ToList();
         var held = string.Join(" ** ",
-            new[] { $"B.pts_to {self.Binder} {self.PermArg}{rep}" }
+            new[] { $"B.pts_to {Cell(self.Type, self.Binder)} {self.PermArg}{rep}" }
                 .Concat(heaps.Select(h => PulseEmitter.RegionAt(h.k, self.Fraction ?? "1.0R", h.Item2))));
         Line($"with {rep} {string.Join(" ", heaps.Select(h => h.Item2))}. assert ({held});");
         // What the callee ensures is what the code after the call knows: a `try` is not
@@ -5125,7 +5473,7 @@ public sealed class CodeEmitter(
         var thrown = cases.Count == 0 ? "True" : string.Join(" \\/ ", cases);
         var settled = $"{held} ** pure (None? {res} ==> ({normal})) ** " +
             $"pure (Some? {res} ==> (let {ex} = Some?.v {res} in {thrown}))";
-        Line($"fn {helper} ()");
+        Line($"{FnKeyword} {helper} ()");
         _indent++;
         Line($"requires {held}");
         Line($"returns {res}: option exn");
@@ -5176,7 +5524,7 @@ public sealed class CodeEmitter(
         var klass = (IrClassType)obj.Type;
         if (classes is null || !classes.TryGetValue(klass.Name, out var decl)) return;
         var raw = Fresh();
-        Line($"let {raw} = B.op_Bang {obj.Binder};");
+        Line($"let {raw} = B.op_Bang {Cell(obj.Type, obj.Binder)};");
         foreach (var field in decl.Fields.Where(f => f.Type is IrArrayType))
         {
             var projection = $"{raw}.{Names.ClassProjection(decl.Name, field.Name)}";
@@ -5184,7 +5532,7 @@ public sealed class CodeEmitter(
             Line($"with {contents}. assert ({PulseEmitter.ArrayPts(field)} {projection} {contents});");
             Line($"drop_ ({PulseEmitter.ArrayPts(field)} {projection} {contents});");
         }
-        Line($"drop_ (B.pts_to {obj.Binder} {raw});");
+        Line($"drop_ (B.pts_to {Cell(obj.Type, obj.Binder)} {raw});");
     }
 
     /// <summary>
@@ -5927,6 +6275,7 @@ public sealed class CodeEmitter(
     /// </remarks>
     private void Restore(IrGhostStmt g)
     {
+        if (g.Owner is not null) { RestoreLent(g, g.Owner); return; }
         if (g.Prop is not IrVar v || Lookup(v.Name) is not { Kind: SlotKind.Span } slot)
         {
             diagnostics.SpanWindow(g.Loc, "`Pal.Restore` of anything but a borrowed span local");
@@ -5951,6 +6300,222 @@ public sealed class CodeEmitter(
         // R17.9. The span a window was borrowed from owns its memory again.
         if (slot.Parent is { } parent && _slots.TryGetValue(parent, out var lent))
             _slots[parent] = lent with { Lent = false };
+    }
+
+    /// <summary>
+    /// R9.25. <c>Pal.Restore(w, s)</c> for a window a lending method returned: the trade it
+    /// came with is eliminated at the window's current model, and gives <c>s</c> back.
+    /// </summary>
+    private void RestoreTraded(IrGhostStmt g, IrVar wv, Slot window, IrExpr ownerExpr)
+    {
+        void Refuse(string why) => diagnostics.Error("PALCS0867", g.Loc,
+            $"`Pal.Restore` {why} (doc/translation.md R9.25).");
+        var lender = _lentWindows[window.Binder].Lender;
+        if (ownerExpr is not IrVar ov || Lookup(ov.Name) is not { Kind: SlotKind.Value, Given: not null } owner ||
+            owner.Binder != lender)
+        {
+            Refuse($"needs as its second argument the object `{wv.Name}` was lent");
+            return;
+        }
+        if (window.Index is null || window.Fraction is not null)
+        {
+            Refuse($"of `{wv.Name}` needs it whole and at the object record it was returned at");
+            return;
+        }
+        GiveBack(window);
+    }
+
+    /// <summary>R9.25. Eliminates a lent window's trade, ending the window and returning its lender.</summary>
+    private void GiveBack(Slot window)
+    {
+        var k = (IrClassType)window.Type;
+        var at = FreshValue(window.Name);
+        Line($"with {at}. assert ({window.Resource(at)});");
+        // R9.27. The trade is found by the window's own resource: a view of a view has two.
+        var lw = FreshValue("window");
+        Line($"Pulse.Lib.CSharp.Lend.give_back (fun ({lw}: {Types.Applied($"{Names.ClassModule(k.Name)}.{Names.ClassModel(k.Name)}", k.TypeArguments)}) -> " +
+             $"{window.Resource(lw)}) {at};");
+        var (lender, _, lenderIndex, lenderView) = _lentWindows[window.Binder];
+        _lentWindows.Remove(window.Binder);
+        if (lenderView is not null)
+        {
+            var viewed = FreshValue("lender");
+            Line($"with {viewed}. assert ({lenderView} {lender} {viewed});");
+            Line($"unfold ({lenderView} {lender} {viewed});");
+        }
+        foreach (var alias in _slots.Values.Where(sl => sl.Binder == window.Binder).ToArray())
+            _slots[alias.Name] = alias with { Kind = SlotKind.Value, Index = null, Given = "Pal.Restore" };
+        _objectLocals.RemoveAll(l => l.Binder == window.Binder);
+        foreach (var alias in _slots.Values.Where(sl => sl.Binder == lender).ToArray())
+        {
+            var back = alias with { Kind = SlotKind.Object, Given = null, Index = lenderIndex };
+            _slots[alias.Name] = back;
+            if (!_params.ContainsKey(alias.Name) && !_objectLocals.Any(l => l.Binder == lender)) _objectLocals.Add(back);
+        }
+    }
+
+    /// <summary>
+    /// R9.25. <c>return new W(this, …);</c> from a lending method, at W's immediate base.
+    /// The window is built by R9.24's lending constructor and converted to the base keeping
+    /// its object record; the trade that gives the receiver back is then proved here, where
+    /// W is known: whatever model the base-typed window is given up at, the record recovers
+    /// W's own invariant at it (a ghost downcast), and W's restore returns the receiver.
+    /// </summary>
+    private void LendReturn(IrReturn ret, IrMethod method, MethodPlan plan, Func<string, string, string> trade)
+    {
+        void Refuse(string why) => diagnostics.Error("PALCS0867", ret.Loc,
+            $"`{method.Name}` lends `this`, so {why} (doc/translation.md R9.25).");
+        var hierarchy = new IrHierarchy(classes?.Values ?? []);
+        var own = method.DeclaringClass is { } dc && classes?.TryGetValue(dc, out var od) == true ? od : null;
+        bool Relent(IrExpr a) =>
+            a is IrField { Receiver: IrVar { Name: Names.This }, Field: var f } && own?.Lent?.Name == f;
+        if (ret.Value is not IrConvert { Target: IrClassType declared, Operand: IrCall { Kind: CalleeKind.Method } made } ||
+            made.ResultType is not IrClassType leaf || classes is null ||
+            !classes.TryGetValue(leaf.Name, out var decl) || decl.Lent is not { } lent ||
+            hierarchy.Parent(leaf)?.Name != declared.Name || classes[declared.Name] is not { IsAbstract: true } ||
+            made.Args.Count(a => a is IrVar { Name: Names.This } || Relent(a)) != 1)
+        {
+            Refuse("it returns `new W(…)`, given `this` or `this`'s own `[Lent]` field once, of a class W " +
+                   "with a `[Lent]` field, converted to W's abstract immediate base");
+            return;
+        }
+        // R9.27. Lending what `this` was itself lent: the receiver stays open, and the
+        // trade gives the field back to it and closes it.
+        Slot? opened = null;
+        if (made.Args.Any(Relent))
+        {
+            opened = _objects.FirstOrDefault(o => o.Name == Names.This);
+            if (opened is null || own is null || own.Recursion is not null ||
+                RegionsOf(own).Any(k => classes![k.Name].IsCyclic) ||
+                opened.Fraction is not null || !opened.Heaps.IsEmpty ||
+                own.Fields.Any(f => !f.IsLent && f.Type is IrArrayType or IrClassType { Plain: false }))
+            {
+                Refuse($"re-lending its `[Lent]` field needs `{own?.Name}` to own nothing else");
+                return;
+            }
+        }
+        // R9.27. An override's receiver is held at its base's model (R9.7); the class W
+        // borrows it at its own, so the view is opened for the lend and closed by the trade.
+        string? viewed = null;
+        if (opened is null && method.Overrides is { } over && own is not null &&
+            !_objects.Any(o => o.Name == Names.This) && Lookup(Names.This) is { PreModel: { } pre0 })
+        {
+            viewed = $"{Names.ClassModule(own.Name)}.{Names.ClassAsBase(own.Name, over)}";
+            Line($"unfold ({viewed} {Names.Local(Names.This)} {pre0});");
+        }
+        var impl = Fresh();
+        Call(made, impl);
+        var result = Fresh();
+        if (UpcastChain(leaf, impl, null, null, declared, Names.Result, result) is not { Index: { } index })
+        {
+            Refuse($"its `{leaf.Name}` must be converted keeping its object record");
+            return;
+        }
+        if (opened is not null) _objects = _objects.Remove(opened);
+        CloseObjects(method, plan, result);
+        var cm = Names.ClassModule(leaf.Name);
+        var self = Names.Local(Names.This);
+        var lender = self;
+        var frame = "";
+        var back = "";
+        if (opened is not null)
+        {
+            var ocm = Names.ClassModule(own!.Name);
+            var cell = PulseEmitter.Cell(own, opened.Binder);
+            var raw = FreshValue("raw");
+            lender = $"{opened.Binder}.{ocm}.{Names.LentOwner(own.Lent!.Name)}";
+            Line($"with {raw}. assert (B.pts_to {cell} {raw});");
+            var field = $"{raw}.{Names.ClassProjection(own.Name, own.Lent!.Name)}";
+            frame = $"B.pts_to {cell} {raw} ** pure ({field} == {lender}) ** ";
+            // S2. A window that inherits a region-owning lender's fields owns their regions,
+            // which close with it: they go into the trade with the facts its invariant states.
+            foreach (var k in RegionsOf(own))
+            {
+                var heap = FreshValue(Frontend.Region.HeapBinder(k.Name));
+                Line($"with {heap}. assert ({PulseEmitter.RegionAt(k, "1.0R", heap)});");
+                frame += $"{PulseEmitter.RegionAt(k, "1.0R", heap)} ** ";
+                foreach (var f in own.Fields.Where(f => f.Type is IrClassType fk && fk.Name == k.Name))
+                    frame += $"pure ({Names.ClassModule(k.Name)}.{Frontend.Region.UnsharedOf(k.Name)} {heap} " +
+                             $"{raw}.{Names.ClassProjection(own.Name, f.Name)}) ** ";
+            }
+            back = $"rewrite each {lender} as {field};";
+        }
+        Line($"intro {trade(result, index)}");
+        Line($"  #({frame}pure ({impl}.{cm}.{Names.LentOwner(lent.Name)} == {lender}))");
+        Line($"  fn _ {MethodPlan.LentWindow} {{");
+        Line(SelfUp(leaf.Name, declared.Name)
+            ? $"    {Names.ClassModule(declared.Name)}.{Names.ClassUnpackUp(declared.Name)} {Names.Up} {result} {impl};"
+            : $"    {Names.VtblModule(leaf.Name)}.{Names.DowncastFromGhost(leaf.Name, declared.Name)} {result} {impl};");
+        Line($"    unfold ({cm}.{Names.ClassAsBase(leaf.Name, declared.Name)} {impl} {MethodPlan.LentWindow});");
+        Line($"    {cm}.{Names.ClassRestore(leaf.Name)} {impl} {lender};");
+        if (viewed is not null)
+        {
+            var back0 = FreshValue("back");
+            Line($"    with {back0}. assert ({Names.ClassModule(own!.Name)}.{Names.ClassInv(own.Name)} {self} {back0});");
+            Line($"    fold ({viewed} {self} ({Names.ClassModule(own.Name)}.{Names.ClassForget(own.Name)} {back0}));");
+        }
+        if (opened is not null)
+        {
+            var indent = _indent;
+            _indent += 2;
+            Line(back);
+            _ghostWitness = true;
+            CloseObject(method, opened with { PostModel = Names.Result });
+            _ghostWitness = false;
+            _indent = indent;
+        }
+        Line("  };");
+        Line(result);
+    }
+
+    /// <summary>
+    /// R9.24. <c>Pal.Restore(w, s)</c>: ends the lend, giving <c>s</c> back at the model
+    /// the window last had of it. The window's reference names its owner, so that it is
+    /// <c>s</c> is a fact about two values, and no call made on the window can disturb it.
+    /// After this the window is gone, as a span is after its own restore.
+    /// </summary>
+    private void RestoreLent(IrGhostStmt g, IrExpr ownerExpr)
+    {
+        void Refuse(string why) => diagnostics.Error("PALCS0867", g.Loc,
+            $"`Pal.Restore` {why} (doc/translation.md R9.24).");
+        if (g.Prop is IrVar lv && Lookup(lv.Name) is { Kind: SlotKind.Object } lentWindow &&
+            _lentWindows.ContainsKey(lentWindow.Binder))
+        {
+            RestoreTraded(g, lv, lentWindow, ownerExpr);
+            return;
+        }
+        if (g.Prop is not IrVar wv || Lookup(wv.Name) is not { Kind: SlotKind.Object, Type: IrClassType wt } window ||
+            classes is null || !classes.TryGetValue(wt.Name, out var decl) || decl.Lent is not { } lent)
+        {
+            Refuse("of an owner needs a local lent window as its first argument");
+            return;
+        }
+        if (_params.ContainsKey(wv.Name) || window.Fraction is not null)
+        {
+            Refuse($"of `{wv.Name}`, which this method does not own whole");
+            return;
+        }
+        if (ownerExpr is not IrVar ov || Lookup(ov.Name) is not { Kind: SlotKind.Value, Given: not null } owner ||
+            owner.Type is not IrClassType ot || ot.Name != ((IrClassType)lent.Type).Name)
+        {
+            Refuse($"needs as its second argument the `{lent.Name}` given to `{wv.Name}`, which nothing else owns");
+            return;
+        }
+        if (window.Index is not null)
+        {
+            Forget(window);
+            window = _slots[wv.Name];
+        }
+        Line($"{Names.ClassModule(decl.Name)}.{Names.ClassRestore(decl.Name)} {window.Binder} {owner.Binder};");
+        foreach (var alias in _slots.Values.Where(sl => sl.Binder == window.Binder).ToArray())
+            _slots[alias.Name] = alias with { Kind = SlotKind.Value, Index = null, Given = "Pal.Restore" };
+        _objectLocals.RemoveAll(l => l.Binder == window.Binder);
+        foreach (var alias in _slots.Values.Where(sl => sl.Binder == owner.Binder).ToArray())
+        {
+            var back = alias with { Kind = SlotKind.Object, Given = null, Index = null };
+            _slots[alias.Name] = back;
+            if (!_params.ContainsKey(alias.Name) && alias.Name == ov.Name) _objectLocals.Add(back);
+        }
     }
 
     /// <summary>
@@ -6107,10 +6672,13 @@ public sealed class CodeEmitter(
 
             // R4.9c, R4.12b. The call took this reference's invariant with it.
             case IrVar v when _slots.TryGetValue(v.Name, out var given) && given.Given is { } to:
-                diagnostics.Error("PALCS0550", v.Loc,
-                    $"`{v.Name}` cannot be used after it is passed to `{to}`, which takes " +
-                    "ownership of it (R4.9c). What `" + v.Name + "` owned is now part of " +
-                    "what that call produced: use the result instead.");
+                diagnostics.Error("PALCS0550", v.Loc, to == "Pal.Restore"
+                    // R9.24. A window ends when its owner is given back.
+                    ? $"`{v.Name}` cannot be used after `Pal.Restore` gives back the owner it " +
+                      "was lent (R9.24): the window has ended. Lend the owner again for a new one."
+                    : $"`{v.Name}` cannot be used after it is passed to `{to}`, which takes " +
+                      "ownership of it (R4.9c). What `" + v.Name + "` owned is now part of " +
+                      "what that call produced: use the result instead.");
                 return "()";
 
             // R9.16. The cast moved this reference's invariant onto the derived name.
@@ -6253,6 +6821,9 @@ public sealed class CodeEmitter(
                     ? so.Function
                     : $"({so.Function} {string.Join(" ", operands)})";
             }
+
+            case IrClassTest ct:
+                return ClassTest(ct);
 
             // R34.3, R34.6. An enumerable's count; an enumerator's start, step and item.
             case IrEnumOp eo:
@@ -6532,16 +7103,16 @@ public sealed class CodeEmitter(
                 {
                     Line($"assert ({Inv(oc)} {obj.Binder} {obj.PermArg}{obj.PreModel});");
                     OpenReceiver(obj);
-                    Line($"let {t} = B.op_Bang {obj.NonNull};");
+                    Line($"let {t} = B.op_Bang {Cell(obj.Type, obj.NonNull)};");
                     CloseObject(_method!, obj);
                     return $"{t}.{Names.ClassProjection(oc.Name, f.Field)}";
                 }
                 if (f.Peer && ov.Name != Names.This && !obj.Open && !_objects.Any(o => o.Name == ov.Name) && !_peerOpen.Contains(ov.Name))
                 {
-                    PeerOpen(obj, oc, () => Line($"let {t} = B.op_Bang {obj.NonNull};"));
+                    PeerOpen(obj, oc, () => Line($"let {t} = B.op_Bang {Cell(obj.Type, obj.NonNull)};"));
                     return $"{t}.{Names.ClassProjection(oc.Name, f.Field)}";
                 }
-                Line($"let {t} = B.op_Bang {obj.NonNull};");
+                Line($"let {t} = B.op_Bang {Cell(obj.Type, obj.NonNull)};");
                 return $"{t}.{Names.ClassProjection(oc.Name, f.Field)}";
             }
 
@@ -6746,6 +7317,7 @@ public sealed class CodeEmitter(
         }
         // R34.26. An array lent as an enumerable argument is taken back once the call is done.
         var mark = _unlends.Count;
+        var recasts = _recasts.Count;
         var result = CallCore(call, binder);
         for (var k = _unlends.Count - 1; k >= mark; k--)
         {
@@ -6753,6 +7325,7 @@ public sealed class CodeEmitter(
             if (_unlends[k].Owner is { } owner) _slots[owner.Name] = owner;
             _unlends.RemoveAt(k);
         }
+        Recast(recasts);
         return result;
     }
 
@@ -6813,7 +7386,7 @@ public sealed class CodeEmitter(
             $"pure (Inr? {outcome} ==> (let {exception} = Inr?.v {outcome} in {thrown}))";
         var helper = $"catch_{_try++}";
         var resultType = $"FStar.Pervasives.either ({Types.Render(call.ResultType)}) exn";
-        Line($"fn {helper} ()");
+        Line($"{FnKeyword} {helper} ()");
         _indent++;
         Line($"requires {held.Resource(before)}");
         Line($"returns {outcome}: {resultType}");
@@ -6910,10 +7483,41 @@ public sealed class CodeEmitter(
         }
 
         var indexed = false;
+        string? receiverIndex = null;
+        IrMethod? calleeMethod = null;
+        (Methods ?? methods)?.TryGetValue(call.Callee, out calleeMethod);
+        var hierarchy = new IrHierarchy(classes?.Values ?? []);
         for (var i = 0; i < raw.Length; i++)
         {
+            // R9.23. A parameter held at its object record keeps the argument's index, and
+            // an argument with none is given one; a leaf converted for the call is cast
+            // back once it returns, so its C# name is usable again.
+            var keeps = calleeMethod is not null && i < calleeMethod.Parameters.Length &&
+                !(i == 0 && call.HasReceiver) &&
+                MethodPlan.IndexedParameter(calleeMethod, calleeMethod.Parameters[i], hierarchy, Methods ?? methods);
+            if (keeps && SlotByBinder(raw[i]) is { Kind: SlotKind.Object, Index: null, Open: false, Lent: false } plain &&
+                plain.LoopHeaps.IsDefaultOrEmpty && plain.Type is IrClassType pk && hierarchy.IsDynamic(pk.Name))
+            {
+                var held = FreshValue(plain.Name);
+                Line($"with {held}. assert ({plain.Resource(held)});");
+                var mod = Names.ClassModule(pk.Name);
+                Line($"{mod}.{Names.ClassIndex(pk.Name)} {plain.Binder};");
+                var record = Fresh();
+                Line($"with {record}. assert ({mod}.{Names.ClassInvAt(pk.Name)} {plain.Binder} (hide {record}) " +
+                     $"{plain.Fraction ?? "1.0R"} {held});");
+                Reindex(plain, $"(hide {record})");
+                continue;
+            }
             if (SlotByBinder(raw[i]) is not { Index: not null } ix) continue;
-            if (i == 0 && call.HasReceiver && owner is not null) { indexed = true; continue; }
+            if (i == 0 && call.HasReceiver && owner is not null) { indexed = true; receiverIndex = ix.Index; continue; }
+            if (keeps)
+            {
+                if (call.Args[i] is IrConvert { Operand: IrVar { Type: IrClassType leaf } source } &&
+                    Lookup(source.Name) is { Kind: SlotKind.Value, Cast: not null } &&
+                    Recastable(ix, leaf))
+                    _recasts.Add((call.Loc, source.Name, leaf, raw[i]));
+                continue;
+            }
             Forget(ix);
         }
 
@@ -6922,7 +7526,13 @@ public sealed class CodeEmitter(
         // folded back at the end of the block (R4.14) and must not be handed to anything
         // else. C# would leave the name usable, so PALCS0550 says so at the next use rather
         // than leaving Pulse to fail on a resource that moved several statements earlier.
-        Moved(call, raw);
+        // R9.27. A direct call lending an override's receiver views it at the base before
+        // the call takes it; the trade gives it back at that view, closed at the give-back.
+        var lendView = owner is null && calleeMethod is { LendsThis: true } ? Bracket(call, raw) : null;
+        // R9.27b. A lending call that raises lent nothing: its receiver comes back on that
+        // path (at `raised_owner`), still the caller's to release.
+        var moved = Moved(call, raw);
+        List<Slot> lentBack = calleeMethod is { LendsThis: true } ? moved : [];
         // R9.12. A call resolved to an `abstract` declaration is a virtual call: it goes
         // to the dispatching wrapper, which recovers the object and runs its vtable slot.
         // Nothing else about the call changes — the arguments, the implicit model binder
@@ -6945,11 +7555,18 @@ public sealed class CodeEmitter(
         // way. The bracket is R9.14's view, opened and closed around one call; it is the
         // same two ghost steps R9.15's conversion emits, for the same reason, and it is
         // not a proof step but the rendering of "this reference is being used as a B".
-        var view = Bracket(owner is null ? call : null, raw);
+        var view = lendView is null ? Bracket(owner is null ? call : null, raw) : null;
 
         // R14.5. A nullary generic method still takes unit after its type arguments,
         // forcing the trailing implicit evidence to elaborate before invocation.
         var tyArgs = call.TypeArguments.Select(Types.Atom).ToImmutableArray();
+        // R9.18. A wrapper at the receiver's static class is in that class's parameters,
+        // which need not be the declaring class's: `MiddleSlot<A, B> : Slot<B, A>`.
+        if (owner is not null && declared is not null && owner != declared && classes is not null &&
+            classes.TryGetValue(declared, out var declaring) && call.Args is [{ Type: IrClassType receiverType }, ..] &&
+            receiverType.Name == owner && call.TypeArguments.Length >= declaring.TypeParameters.Length)
+            tyArgs = [.. receiverType.TypeArguments.Select(Types.Atom),
+                .. tyArgs.Skip(declaring.TypeParameters.Length)];
         if (args.Length > 0 && args[0].StartsWith("#", StringComparison.Ordinal))
         {
             // Capability arguments can explicitly instantiate their ghost model
@@ -6959,6 +7576,13 @@ public sealed class CodeEmitter(
                 ? called.DefaultedTypeParameters.Length : 0;
             tyArgs = tyArgs.AddRange(Enumerable.Repeat("#_", call.TypeArguments.Length + defaults));
         }
+        // R9.27. A knot override named directly is given its class's own `up`, unless it is
+        // the override's own call on its receiver, which passes on the `up` it was given.
+        if (owner is null && calleeMethod is not null && MethodPlan.IsKnotOverride(calleeMethod) &&
+            calleeMethod.DeclaringClass is { } knotClass)
+            args = args.Insert(0, _method is { } cur && MethodPlan.IsKnotOverride(cur) && cur.DeclaringClass == knotClass
+                ? Names.Up
+                : $"{Names.VtblModule(knotClass)}.{Names.ClassUpOf(knotClass)}");
         var applied = string.Join(" ", tyArgs.Concat(args.Length == 0 ? ["()"] : args));
 
         // R22.15. A call on the receiver from inside one of its own methods, with the
@@ -6967,7 +7591,7 @@ public sealed class CodeEmitter(
         // other -- an invariant that does not hold at the call is Pulse's error, not an
         // assumption -- and the reopening names whatever model the callee left.
         var self = call.HasReceiver && raw.Length > 0 && _windows.Count == 0 && !_receiverClosedForThrow
-            ? _objects.FirstOrDefault(o => o.Binder == raw[0] && o.ViewBase is null)
+            ? _objects.FirstOrDefault(o => o.Binder == raw[0])
             : null;
         // R27.13. The callee's contract may hold the receiver at its heaps, and the caller
         // may hold it the other way: the two forms are converted around the call.
@@ -7017,6 +7641,8 @@ public sealed class CodeEmitter(
         var atModel = self is not null && Pristine && self.PreModel is not null && self.ViewBase is null;
         if (atModel) CloseAtModel(self!, null);
         else if (self is not null) CloseObject(_method!, self);
+        if (self is { ViewBase: null } && owner is null)
+            view = Bracket(call, raw, closedSelf: true);
         // A direct owned-field receiver needs its holder open while the callee
         // borrows the child invariant. This is independent of region conversion.
         var directFieldHolder = call.HasReceiver && call.Args.Length > 0 &&
@@ -7051,30 +7677,36 @@ public sealed class CodeEmitter(
             Line($"with {before}. assert ({slot.Resource(before)});");
         var noThrow = _loopConditionDepth > 0 && owner is null && raising?.Contains(call.Callee) == true;
         var application = $"{(noThrow ? Names.FunctionNoThrow(call.Callee) : callee)} {applied}";
-        if (!noThrow && !_catching && !_receiverClosedForThrow && owner is null && convert is null && view is null &&
+        // R19.2a. A plain dispatched call is reified through its dispatcher's adapter.
+        if (!noThrow && !_catching && !_receiverClosedForThrow && (owner is null || !indexed) && convert is null && view is null &&
             !call.DoesNotReturn && raising?.Contains(call.Callee) == true &&
-            (_objectLocals.Count > 0 || _unlends.Count > 0 ||
+            (_objectLocals.Count > 0 || lentBack.Count > 0 || _unlends.Count > 0 ||
              _slots.Values.Any(s => s.Kind == SlotKind.NominalIterator)))
         {
             // Reify the checked exception before unwinding local ownership; a native
             // raising call would forward directly to the enclosing exception post.
             var outcome = Fresh();
-            Line($"let {outcome} = {Names.FunctionOutcome(call.Callee)} {applied};");
+            Line($"let {outcome} = {(owner is null ? Names.FunctionOutcome(call.Callee) : Names.DispatchOutcome(owner, member))} {applied};");
             Line($"if (Inr? {outcome}) {{");
             _indent++;
             Line($"rewrite each {outcome} as (Inr (Inr?.v {outcome}));");
             for (var k = _unlends.Count - 1; k >= 0; k--)
                 Line(_unlends[k].Text);
             var opened = _objects;
+            var locals = _objectLocals.ToList();
             _objects = [.. opened.Where(o => o != self && !bracketed.Contains(o) && !closedAround.Contains(o))];
+            _objectLocals.AddRange(lentBack);
             try { ReleaseForThrow(_plan!); }
-            finally { _objects = opened; }
+            finally { _objects = opened; _objectLocals.Clear(); _objectLocals.AddRange(locals); }
             Line($"raise (Inr?.v {outcome});");
             Line("()");
             _indent--;
             Line("} else { () };");
             Line($"rewrite each {outcome} as (Inl (Inl?.v {outcome}));");
             Line($"let {binder} = Inl?.v {outcome};");
+            // A reference result's resource is stated at the projection; it is the binder's.
+            if (call.ResultType is not (null or IrPrim))
+                Line($"rewrite each (Inl?.v {outcome}) as {binder};");
         }
         else
             Line($"let {binder} = {application};");
@@ -7113,6 +7745,7 @@ public sealed class CodeEmitter(
         }
         else if (convert is not null && (closedRecv is not null || fieldRecv))
             Line($"{convert}{(wantsHeap ? Names.ClassOfHeap(recvClass!) : Names.ClassToHeap(recvClass!))} {raw[0]};");
+        Close(view);
         if (self is not null)
         {
             // R27.50. A receiver at its model that the callee took without its heaps is
@@ -7128,7 +7761,6 @@ public sealed class CodeEmitter(
                           (wantsHeap || heapsBack || self.Heaps.IsEmpty)
                 ? (reopenStart, _lines.Count) : null;
         }
-        Close(view);
         // R10.6c. The binder a call produced an object under is the name the context holds
         // that object's invariant under, exactly as for a `new` (R10.2b) or a parameter
         // (R10.6b). Recording it here is what stops R4.13 from re-binding it on the way
@@ -7136,6 +7768,17 @@ public sealed class CodeEmitter(
         // the translation, and the frame rule cannot see through it.
         if (call.ResultType is IrClassType rk && !(classes?.TryGetValue(rk.Name, out var rc) == true && rc.IsPlain))
             _objectResults.Add(binder);
+        // R9.25. A window lent the receiver is held at its object record, which its trade
+        // names, and the receiver is the window's to give back.
+        if (calleeMethod is { LendsThis: true } && call.ResultType is IrClassType { Nullable: false } lk && raw.Length > 0)
+        {
+            var o = Fresh();
+            var m = FreshValue(lk.Name);
+            Line($"with {o} {m}. assert ({Names.ClassModule(lk.Name)}.{Names.ClassInvAt(lk.Name)} {binder} (hide {o}) 1.0R {m});");
+            // R9.27. A receiver lent at its record (a dispatched call) comes back at it.
+            _lentWindows[binder] = (raw[0], $"(hide {o})", receiverIndex,
+                lendView is { } lv ? $"{Names.ClassModule(lv.Class)}.{Names.ClassAsBase(lv.Class, lv.Base)}" : null);
+        }
         return binder;
     }
 
@@ -7161,31 +7804,42 @@ public sealed class CodeEmitter(
     /// <summary>
     /// R4.9c, R4.12b. Records that a call took ownership of its consumed arguments.
     /// </summary>
-    private void Moved(IrCall call, ImmutableArray<string> args)
+    private List<Slot> Moved(IrCall call, ImmutableArray<string> args)
     {
-        if (consumed is null || !consumed.TryGetValue(call.Callee, out var positions)) return;
+        var moved = new List<Slot>();
+        if (consumed is null || !consumed.TryGetValue(call.Callee, out var positions)) return moved;
         for (var i = 0; i < args.Length; i++)
         {
             if (!positions.Contains(i)) continue;
             if (SlotByBinder(args[i]) is not { Kind: SlotKind.Object } obj) continue;
             foreach (var alias in _slots.Values.Where(s => s.Binder == obj.Binder).ToArray())
                 _slots[alias.Name] = alias with { Kind = SlotKind.Value, Index = null, Given = call.Callee };
+            moved.AddRange(_objectLocals.Where(l => l.Binder == obj.Binder));
             _objectLocals.RemoveAll(l => l.Binder == obj.Binder);
         }
+        return moved;
     }
 
     /// <summary>
     /// R9.7. Presents a direct call's receiver at the base model its <c>override</c>'s
     /// contract is written at, and reports what has to be closed afterwards.
     /// </summary>
-    private (Slot Slot, string Class, string Base)? Bracket(IrCall? call, ImmutableArray<string> args)
+    private (Slot Slot, string Class, string Base)? Bracket(IrCall? call, ImmutableArray<string> args,
+        bool closedSelf = false)
     {
         if (call is null || !call.HasReceiver || args.Length == 0) return null;
         if (overrides is null || !overrides.TryGetValue(call.Callee, out var b)) return null;
-        if (SlotByBinder(args[0]) is not { } recv) return null;
+        var recv = SlotByBinder(args[0]);
+        // An object the receiver owns, read off a field (R27.58): its invariant is the
+        // holder's to lend, at the holder's permission, so the view opens on the field.
+        if (recv is null && call.Args is [IrField { Receiver: IrVar holder, Type: IrClassType { Nullable: false, Plain: false } fieldType }, ..] &&
+            _slots.TryGetValue(holder.Name, out var holderSlot))
+            recv = new Slot(holder.Name + "." + fieldType.Name, fieldType, SlotKind.Object, args[0])
+                { Fraction = holderSlot.Fraction };
+        if (recv is null) return null;
         // The method's own receiver is already open (R4.10) and already viewed at its base
         // by the signature, so a call on `this` needs neither half of the bracket.
-        if (_objects.Any(o => o.Binder == recv.Binder)) return null;
+        if (recv.ViewBase == b || !closedSelf && _objects.Any(o => o.Binder == recv.Binder)) return null;
         if (recv.Type is not IrClassType k) return null;
 
         var mod = Names.ClassModule(k.Name);
@@ -7197,7 +7851,8 @@ public sealed class CodeEmitter(
         // a model left as an application of `forget` is only known at the derived class's
         // refinement (R9.5), and the base's own observations cannot be unfolded on it.
         var basis = FreshValue(b);
-        Line($"let {basis} : erased ({Names.ClassModule(b)}.{Names.ClassModel(b)}) = " +
+        var parent = new IrHierarchy(classes?.Values ?? []).View(k, b)!;
+        Line($"let {basis} : erased ({Types.Applied($"{Names.ClassModule(b)}.{Names.ClassModel(b)}", parent.TypeArguments)}) = " +
              $"hide ({mod}.{Names.ClassForget(k.Name)} {own});");
         Line($"fold ({mod}.{Names.ClassAsBase(k.Name, b)} {recv.Binder} " +
              $"{recv.PermArg}(reveal {basis}));");
@@ -7419,6 +8074,12 @@ public sealed class CodeEmitter(
         IrPrim p when p.IsMachineInt => $"(fun (x y: {Types.Machine(p.Kind)}) -> {Types.Module(p.Kind)}.lte x y)",
         _ => "(fun _ _ -> true)",
     };
+
+    /// <summary>R9.24. The box holding the record of an object of type <paramref name="t"/>.</summary>
+    private string Cell(IrType? t, string reference) =>
+        t is IrClassType k && classes is not null && classes.TryGetValue(k.Name, out var d)
+            ? PulseEmitter.Cell(d, reference)
+            : reference;
 
     private static string Atom(string term) =>
         term.Contains(' ') && !term.StartsWith('(') ? $"({term})" : term;

@@ -3,7 +3,11 @@
 TESTS := $(shell find . -mindepth 1 -maxdepth 1 -type d \
 	! -name '_*' ! -name '.*' | sort | sed 's|^\./||')
 
-all: $(TESTS) lint
+all: $(TESTS) hierarchy-ir lint
+
+.PHONY: hierarchy-ir
+hierarchy-ir:
+	@$(MAKE) -C _hierarchy_ir
 
 # The §7.2 mechanical detectors, and R18.2's of emitter contortion. They run after the tests because
 # the provenance lint reads what the emitter actually produced. `fst-configs.sh --check`

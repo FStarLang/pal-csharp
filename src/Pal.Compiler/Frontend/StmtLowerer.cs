@@ -61,6 +61,7 @@ public sealed class StmtLowerer(
             IfStatementSyntax i when Decided(i.Condition) is { } taken =>
                 taken ? Lower(i.Statement) : i.Else is null ? new IrBlock(loc, []) : Lower(i.Else.Statement),
             IfStatementSyntax i when EnumerablePatternIf(i, loc) is { } eb => eb,
+            IfStatementSyntax i when HierarchyPatternIf(i, loc) is { } hb => hb,
             IfStatementSyntax i when EnumerableAsIf(i, loc) is { } eb => eb,
             IfStatementSyntax i when PointerPatternIf(i, loc) is { } bound => bound,
             // R33.9. `out var x` in an `if`'s condition: as R27.43's loop, declared ahead.
@@ -488,6 +489,94 @@ public sealed class StmtLowerer(
             (tested.Name != target.Name || !tested.TypeArguments.SequenceEqual(target.TypeArguments)))
             return null;
         return EnumerableLoanIf(p, e, v.Identifier.ValueText, i.Statement, i.Else?.Statement, loc);
+    }
+
+    /// <summary>
+    /// R9.22. <c>if (x is C c) S1 else S2</c>, where <c>x</c> is a local or parameter whose
+    /// class is an open hierarchy base and <c>C</c> a translated subclass of it. Each edge
+    /// down the chain is a runtime-tested downcast: the branch that passed holds the derived
+    /// object and gives the base back at its end (and before each return), and the branch
+    /// that failed holds the base reference again. <c>x</c> is lent to <c>c</c> in S1.
+    /// </summary>
+    private IrStmt? HierarchyPatternIf(IfStatementSyntax i, IrLoc loc)
+    {
+        if (i.Condition is not IsPatternExpressionSyntax
+            { Expression: IdentifierNameSyntax id,
+              Pattern: DeclarationPatternSyntax { Designation: SingleVariableDesignationSyntax v } d } ||
+            model.GetSymbolInfo(id).Symbol is not { } symbol || symbol is not (IParameterSymbol or ILocalSymbol) ||
+            (symbol is IParameterSymbol { RefKind: not RefKind.None }) ||
+            (symbol is IParameterSymbol ep && known.ExactClass(ep) is not null) ||
+            model.GetTypeInfo(id).Type is not INamedTypeSymbol { TypeKind: TypeKind.Class, IsSealed: false } from ||
+            !known.HasModel(from) || FrontendPass.EffectivelySealed(from.OriginalDefinition, known) ||
+            known.MapType(from) is not IrClassType { Plain: false, Nullable: false } fromType ||
+            model.GetTypeInfo(d.Type).Type is not INamedTypeSymbol { TypeKind: TypeKind.Class } to ||
+            SymbolEqualityComparer.Default.Equals(to, from))
+            return null;
+        var chain = new List<IrClassType>();
+        for (var t = to; t is not null && !SymbolEqualityComparer.Default.Equals(t, from); t = t.BaseType)
+        {
+            if (!known.HasModel(t) || known.MapType(t) is not IrClassType { Plain: false } step) return null;
+            chain.Insert(0, step with { Nullable = false });
+            if (t.BaseType is null) return null;
+        }
+        if (chain.Count == 0) return null;
+
+        var name = v.Identifier.ValueText;
+        bool ExternalJump(SyntaxNode n) => n is BreakStatementSyntax or ContinueStatementSyntax &&
+            !n.Ancestors().TakeWhile(a => a != i.Statement).Any(a =>
+                a is ForStatementSyntax or WhileStatementSyntax or DoStatementSyntax or
+                    CommonForEachStatementSyntax ||
+                n is BreakStatementSyntax && a is SwitchStatementSyntax);
+        if (_loopDepth != 0 || i.Statement.DescendantNodesAndSelf().Any(n =>
+            n is ThrowStatementSyntax or GotoStatementSyntax or TryStatementSyntax || ExternalJump(n)))
+        {
+            diagnostics.Error("PALCS0866", loc,
+                "A runtime type test on a hierarchy reference supports normal returns and internal loops; " +
+                "tests in an enclosing loop, exceptions and nonlocal jumps need their own cleanup edges.");
+            return new IrBlock(loc, []);
+        }
+        if (i.Statement.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>()
+            .Any(n => SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(n).Symbol, symbol)))
+        {
+            diagnostics.Error("PALCS0866", loc,
+                $"`{id.Identifier.ValueText}` is lent to `{name}` in the branch where the type test passed. " +
+                "Use it again only after that branch, where its ownership is restored.");
+            return new IrBlock(loc, []);
+        }
+        if (chain.Count > 1 && i.Else is not null)
+        {
+            diagnostics.Error("PALCS0866", loc,
+                "A type test more than one class down the hierarchy is translated one edge at a time, and " +
+                "an else branch would then run at every edge; test each edge separately instead.");
+            return new IrBlock(loc, []);
+        }
+
+        IrExpr Op(ClassTestKind op, IrVar source, IrClassType target, string? derived = null) =>
+            new IrClassTest(loc, op, source, target) { Derived = derived, Type = op switch {
+                ClassTestKind.Matches => IrPrim.Bool,
+                ClassTestKind.Open => target,
+                _ => IrPrim.Void } };
+
+        IrStmt Edge(int level, IrVar source)
+        {
+            var target = chain[level];
+            var local = level == chain.Count - 1 ? name : "__pal_class_test" + _castResults++;
+            var derived = new IrVar(loc, local) { Type = target };
+            var close = new IrExprStmt(loc, Op(ClassTestKind.Close, source, target, local));
+            var body = level == chain.Count - 1 ? Lower(i.Statement) : Edge(level + 1, derived);
+            body = RestoreCastReturns(body, close);
+            var statements = body is IrBlock { Splice: false } block ? block.Statements : [body];
+            var miss = new IrExprStmt(loc, Op(ClassTestKind.Miss, source, target));
+            ImmutableArray<IrStmt> failure = level == 0 && i.Else is not null ? [miss, Lower(i.Else.Statement)] : [miss];
+            return new IrIf(loc, Op(ClassTestKind.Matches, source, target),
+                new IrBlock(loc, [
+                    new IrLocalDecl(loc, local, target, Op(ClassTestKind.Open, source, target)),
+                    .. statements,
+                    .. CastReturns(body) ? ImmutableArray<IrStmt>.Empty : [close]
+                ]), new IrBlock(loc, failure));
+        }
+        if (_code.Lower(id) is not IrVar source) return null;
+        return Edge(0, source with { Type = fromType });
     }
 
     private readonly Dictionary<ILocalSymbol, (IParameterSymbol Source, IrEnumerableType Type)> _enumerableAs =
@@ -2373,7 +2462,11 @@ public sealed class StmtLowerer(
                 // span was created, and that is recorded on its slot, which only the
                 // emitter has.
                 case nameof(PalLang.Pal.Restore):
-                    return new IrGhostStmt(loc, GhostKind.Restore, _spec.Lower(args[0].Expression), null);
+                    return new IrGhostStmt(loc, GhostKind.Restore, _spec.Lower(args[0].Expression), null)
+                    {
+                        // R9.24. A lent window names the owner it gives back.
+                        Owner = args.Count > 1 ? _spec.Lower(args[1].Expression) : null,
+                    };
                 // `Invariant`, `Decreases` and `Requires`/`Ensures` are consumed by the
                 // enclosing construct, not emitted here; see ExtractLoopSpecs.
                 case nameof(PalLang.Pal.Invariant):

@@ -42,6 +42,7 @@ public sealed class WellKnown
         PreservesAttribute = Type("PreservesAttribute");
         PreservesValueAttribute = Type("PreservesValueAttribute");
         DecreasesAttribute = Type("DecreasesAttribute");
+        DivergentAttribute = Type("DivergentAttribute");
         ConsumesAttribute = Type("ConsumesAttribute");
         ExactlyAttribute = Type("ExactlyAttribute");
         CallbackAttribute = Type("CallbackAttribute");
@@ -73,6 +74,9 @@ public sealed class WellKnown
         IncludePulseAttribute = Type("IncludePulseAttribute");
         IncludePulseFileAttribute = Type("IncludePulseFileAttribute");
         BackwardAttribute = Type("BackwardAttribute");
+        LentAttribute = Type("LentAttribute");
+        LendsAttribute = Type("LendsAttribute");
+        RestoresAttribute = Type("RestoresAttribute");
         SpecTypeAttribute = Type("SpecTypeAttribute");
         SpecOpAttribute = Type("SpecOpAttribute");
         RegionOpAttribute = Type("RegionOpAttribute");
@@ -205,6 +209,8 @@ public sealed class WellKnown
     public INamedTypeSymbol PreservesAttribute { get; }
     public INamedTypeSymbol PreservesValueAttribute { get; }
     public INamedTypeSymbol DecreasesAttribute { get; }
+    /// <summary><c>[Divergent]</c>: partial correctness, emitted as <c>divergent fn</c>.</summary>
+    public INamedTypeSymbol DivergentAttribute { get; }
     public INamedTypeSymbol ConsumesAttribute { get; }
     public INamedTypeSymbol ExactlyAttribute { get; }
     /// <summary>R27.39. <c>[Callback]</c>: a delegate parameter called with region pointers.</summary>
@@ -272,6 +278,9 @@ public sealed class WellKnown
     public INamedTypeSymbol IncludePulseAttribute { get; }
     public INamedTypeSymbol IncludePulseFileAttribute { get; }
     public INamedTypeSymbol BackwardAttribute { get; }
+    public INamedTypeSymbol LentAttribute { get; }
+    public INamedTypeSymbol LendsAttribute { get; }
+    public INamedTypeSymbol RestoresAttribute { get; }
     public INamedTypeSymbol SpecTypeAttribute { get; }
     public INamedTypeSymbol SpecCaseAttribute { get; }
     public INamedTypeSymbol SpecBindingAttribute { get; }

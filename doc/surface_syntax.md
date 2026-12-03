@@ -50,6 +50,7 @@ public static int Count(int[] a, int n) { … }
 | `[Preserves(p)]` | shorthand for `[Requires(p)] [Ensures(p)]` |
 | `[PreservesValue(e)]` | shorthand for `[Ensures("e == Old(e)")]` |
 | `[Decreases(m)]` | termination measure of a recursive method |
+| `[Divergent]` | partial correctness: the method need not terminate, so its loops and recursion need no measure; only `[Divergent]` methods may call it (R5.9a) |
 | `[Throws(typeof(E), p)]` | the method may throw an `E`, and then `p` holds; repeatable, disjoined (§2.3) |
 
 On a property, the attributes may go on the property or on its `get` accessor

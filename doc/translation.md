@@ -189,6 +189,7 @@ with the master of nightly-2026-10-31, with Z3 5.3.0. That build's installed
 | F87 | **A `fn` with no `raises` clause must prove it raises nothing.** The default is `raises (fun _ -> pure False)`, so a handler's closing `raise ex` for the classes it does not handle is a proof obligation, discharged by the `try`'s `raises` saying the exception is one of those it handles. `raise e` has every type, so it may be a statement, a branch's value or a tail. A handler is entered with what the `raises` says and nothing else: the facts a callee's `raises` stated about the exception are gone, apart from those the `try`'s `raises` restates. | `test/pulse_facts/ExceptionFacts.fst` P3; `test/throw_catch/Throwing.cs:Classify`, which declares no `[Throws]`. |
 | F88 | **A raise with no expected type is `unit`.** In a branch of an `if` whose type comes only from a `let x : T =` annotation, `raise e` is typed `unit` with postcondition `pure False`; `raise e; let _ = elim_pure_explicit False; false_elim #(T) ()` is a `T`. | `test/record_cases/Shapes.cs:Next`, `ColorOf` (R21.7). |
 | F89 | **The join of an `if` whose branches differ in shape can lose the facts of one.** `if c { stmts; t } else { false }` kept nothing from the then-branch; let-binding the bare `false` in its branch restores the join. | `test/record_cases`, and dmn-feel's `RangeEqual` (R21.4). |
+| F90 | **A `divergent fn` needs no measure but checks one it is given.** `while` without `decreases` and `fn rec` without `decreases` are accepted in a `divergent fn`; a given `decreases` that does not decrease is still refused ("Could not prove termination"). A `divergent fn` may call total `fn`s and declare a nested `divergent fn`. | `test/partial_correctness` (D1) and `test/pulse_facts/DivergenceFacts.fst`; the refused measure reproduced locally (`r1 (n + 1)` under `decreases n`). |
 
 F1 and F8 together **retire** the plan's original top risk: no `cont`-flag rotation and no
 auto-generated short-circuit invariants are needed. F2 introduces a new obligation
@@ -1837,7 +1838,26 @@ The measure is obtained, in order:
    counting over. This is a *syntactic* pattern on the loop's own shape, and it satisfies
    F3's requirement that the measure dereference locals rather than invariant
    existentials;
-3. otherwise the translation **fails with a diagnostic** demanding `Pal.Decreases`.
+3. otherwise the translation **fails with a diagnostic** demanding `Pal.Decreases` —
+   unless the method is `[Divergent]` (R5.9a).
+
+**R5.9a (`[Divergent]`).** A `[Divergent]` method is emitted as a `divergent fn` (Pulse
+`stt_div`): its contract is partial correctness. In it, a loop with no measure from cases 1
+or 2 is emitted as a plain `while`, and a self-recursion without `[Decreases]` is a
+`divergent fn rec` (R10.7's PALCS0568 does not apply); a measure that *is* given is still
+checked (F90). The functions emitted for its sake — `__outcome`, `__nothrow`, the `catch_`
+helpers and the `__split` outlines — are divergent too, since they call what it calls. A
+method that is not `[Divergent]` may not call one that is (PALCS0596): `stt_div` does not
+compose into a terminating `fn` (F2). A lambda's callback is always total. See
+doc/divergence-plan.md.
+
+Divergence is part of a virtual method's contract (D2). A `[Divergent]` abstract method is
+an `stt_div` vtable slot (R9.9), and the wrappers that dispatch through it (R9.10, R9.12,
+R9.18) are `divergent fn`, so a call through it is a call of a divergent method. Liskov
+substitution goes one way: a total override of a divergent slot is put in the vtable as
+`lift_stt_div` of itself, and stays total when called directly; a `[Divergent]` override of
+a total slot is refused (PALCS0598), since every caller dispatching through it was promised
+termination.
 
 Case 3 is deliberate: guessing a measure would be the emitter inventing a proof step
 (Rule 3).
@@ -3660,6 +3680,12 @@ view at `class_L__forget own` before the call, `unfold` it after. It is the same
 steps R9.15 emits, for the same reason, and it is the rendering of "this reference is being
 used as a `B`", not a proof step.
 
+The same holds when the receiver is an owned field, `source.Get()` with `source` a
+non-nullable field of a class type. That field's invariant is held as part of the holder's
+`class_X__inv`, not as a slot of its own, so the bracket is opened on a slot synthesised
+for the call: its binder is the field projection and its fraction is the holder's.
+`Cached<T>.Get` in `test/borrowed_dispatch` is that call.
+
 **R9.18f — Which forwarder a call goes to is read off the receiver's static type, not off
 the class that declared the member.** R9.18 gives every class a wrapper for every method it
 inherits, so a `Quadrilateral` has a `class_Quadrilateral_GetArea` even though `GetArea`
@@ -3878,6 +3904,333 @@ virtuals with bodies, an override at each level, a method added at the deepest l
 `: base(…)` chaining at two levels. `CellVariant.cs` is §7.2's detector — an independently
 written open hierarchy whose constructors take two arguments, pass an *expression* to
 `base`, and chain through the middle level — and it passes with no emitter change.
+
+**R9.22 — A type test that may fail is `try_recover`, the one assumption beyond R9.13.**
+R9.16 needs the ghost index that names the object; an open-world `x is C c` has none,
+because a subclass declared in another assembly may stand behind `x`.
+`Pulse.Lib.CSharp.Assumptions.try_recover` models the CLR header test: it returns
+`Some y` only when the requested type equals the stored type and `y` is the stored value,
+and on `None` it says nothing. It is in `stt_div` (doc/divergence-plan.md D3): unlike
+`recover` it needs no witness at the type asked for, so it can recover a function stored
+*after* the question was posed, which ties a Landin knot through the heap — in `stt`, a
+"terminating" function that loops (`test/pulse_facts/DivergenceFacts.fst` §1). So each
+`class_C__try_from_P` is a `divergent fn`, and a method that tests a type must be
+`[Divergent]` (R5.9a; PALCS0597 otherwise). It is consistent: the always-`None`
+computation, lifted by `lift_stt_div`, inhabits it
+(`test/pulse_facts/OpenWorldCastFacts.fst`, `try_recover_never`).
+
+The translation instantiates it at a *refinement of `unit`* whose predicate is "this
+base-level object is a `C`": `exists x. ob == class_C__obj_of x` for a leaf,
+`exists o. ob == class_C__view o` for an intermediate class. On `Some`, the refinement
+gives the witness that R9.16's `from_P` needs; on `None`, the base's invariant is
+returned untouched. Faithfulness is the obligation the emitter discharges: every runtime
+`C` object seen at `P` is built by `obj_of`/`view` (R9.14, R9.18), so a CLR "yes" makes
+the refinement true, and the two `unit` types equal in the model. A test that answers
+"no" when the answer is "yes" is safe; the reverse cannot be produced by the emitter.
+Like C#'s `is`, this breaks parametricity in code that tests types; F\*'s logic does not
+assume parametricity.
+
+*The statement form.* The translated source is the statement `if (x is C c) S1 [else S2]`,
+where `x` is a parameter or local of a non-`sealed` class with a model, not `ref` and not
+`[Exactly]`, and `C` is a strict subclass whose chain all has models. Each class has a
+`class_C__try_from_P` (the leaf's in `Vtbl_C`, an intermediate's in `Class_C`) and a
+`class_C__restore_P`. On `Some`, `x`'s invariant is *lent* to `c`: `S1` works on `c` (and
+on `c`'s models), and the closing `restore_P`, also inserted before every `return` in
+`S1`, gives `x` back at the model `c` reached. When `x` is read-only (`[Frac]`), the
+model it gets back is rewritten to the one it had before the test. On `None`, `S2` runs
+with `x` untouched. A test more than one edge down becomes one nested test per edge.
+PALCS0866 refuses the cases this does not cover:
+- a use of `x` inside `S1`, including in a contract or assertion (use `c` instead);
+- a test more than one edge down that has an `else`;
+- a test inside a loop, `try`, or a block with `throw`, `goto`, or a `break`/`continue`
+  that leaves it;
+- a leaf with vtable defaults (its `try_from` is not emitted).
+A bare `x is C` expression is still PALCS0627. The tests are the `TypeTestClients` in
+`test/generic_hierarchy/Cells.cs`. They are checked by proof, by three mutation controls
+in `checks.py`, and against the CLR in `runtime.py`.
+
+**R9.23 — A parameter of a dynamic class is held at its object record.** A call cannot
+change which object a reference denotes, so a method that is handed a reference of an
+`abstract` class (R9.2) and gives it back says so. The parameter's invariant is
+`class_B__inv_at x obj_x p m` in both its precondition and its postcondition, with
+`#obj_x: erased class_B__obj` a ghost binder of the contract. Without this, the caller
+learns nothing about the record after the call: R9.16's index is lost, and so is every
+cast back, because `mkdyn` is not injective and `recover` does not make it so.
+
+The rule applies when the parameter is not `this`, is passed by value, is not nullable,
+`[Plain]`, a callback or consumed (R4.9c), and the method is not a constructor and has
+no vtable slot of its own (it is not `abstract`, not an `override`, not a lambda, and not
+declared in a hierarchy class). Such a method's contract is the vtable's, and stays at the
+plain invariant. Every use of the parameter in the body must also keep the record: it may
+be the receiver of a dispatched call or an argument at another indexed parameter. Any
+other use forgets the record, so the contract could not give it back. That includes a call
+to a method that takes the plain invariant, a conversion, a type test (R9.22), a return,
+and a store. A parameter with such a use stays at the plain invariant. Recursive calls are
+assumed to keep the record, which is the greatest fixed point. The predicate is
+`MethodPlan.IndexedParameter`, and the callee and every caller read the same one, as they
+do for R4.9c.
+
+At the call, an argument that already has an index keeps it, where R9.16 would `forget`
+it. An argument with no index is given one by `class_B__index`, and the record it yields
+is named with a `with`. A leaf local converted to the base for the call (R9.15) is cast
+back as soon as the call returns. The cast is R9.16's checked one, emitted when every edge
+of it is provable; otherwise the name stays cast, as before. The C# name is rebound to
+the recovered reference, which `from_B` proves equal to the original, so the leaf is
+usable again; before this rule, PALCS0548 refused that next use. The tests are
+`WindowAgain`, `Twice` and `Fresh` in `test/borrowed_dispatch/Window.cs`.
+
+**R9.24 — A `[Lent]` field makes its object a window onto an owner it gives back.** A
+`sealed` class may mark one `readonly` field of a non-null, owned (non-`[Plain]`) class
+`[Lent]`. The constructor takes the owner, as R4.9c already says. What the rule adds is
+that `Pal.Restore(w, s)` ends the window and gives `s` back to the caller. `s` comes back at
+the model the window last had of it, so a lender sees every change made through the window.
+
+The window's reference is an immutable record that holds the owner and a cell:
+
+```fstar
+noeq type class_C__lent = { lent_f: F; lent_cell: B.box class_C__raw }
+let class_C = class_C__lent
+```
+
+The raw record still has `fld_f`. The invariant owns `B.pts_to this.lent_cell r` and
+`F.inv r.fld_f`, and states `r.fld_f == this.lent_f`. The constructor allocates the cell
+and builds the reference. Its postcondition also states `var_result.lent_f == var_p`, where
+`p` is the parameter assigned to the field.
+
+That equation is about two values and not about the heap. It is the reason a window can be
+handed to anything. Every call keeps a reference value as it was: R4.9c for an owned leaf,
+and R9.23's index plus R9.16's cast back for a base-typed parameter. So no contract has to
+mention the lend, and `Update(Store<T> s, …)` is called on a `Cached` window unchanged.
+
+`Pal.Restore(w, s)` emits `class_C__restore w s`. It is a ghost function, checked like any
+other:
+- it requires `inv w m ** pure (w.lent_f == s)`;
+- it ensures `exists* model_f. F.inv s model_f ** pure (exists r. invariant conjuncts)`.
+
+The window's own cell is dropped, which is reclamation in a collected language. After the
+call, `w` is unusable (PALCS0550), and `s` is the caller's again. If the owner named is not
+the one the window was lent, F* refuses the restore (`test/pulse_refusals/cases/LentWrongOwner.cs`).
+
+PALCS0867 refuses the shapes this does not cover:
+- more than one lent field, or one that is not `readonly`;
+- a lent field that is nullable or `[Plain]`;
+- a class that is not `sealed`, or that is `[Plain]`, `[Region]` or `[Open]`;
+- any other field that owns an array or an object;
+- a spatial invariant;
+- a constructor that does not assign the field from a parameter among plain field
+  initialisations;
+- a `Pal.Restore` whose window is not a lent local the method owns whole, or whose owner
+  argument is not a moved local of the lent type.
+
+Lending again with the same window is not provided. Make a new one. The Pulse study is
+`test/pulse_facts/LentWindowFacts.fst`. The tests are `Lend` and `LendTwice` in
+`test/borrowed_dispatch/Window.cs`, and the `Lent*` cases in `test/diagnostics`.
+
+**R9.25 — A method may lend its receiver to the window it returns, at the window's base type.**
+`[return: Lends("this")]` on an ordinary instance method says that the result is a window onto
+`this` (R9.24). The caller sees the window only at the declared result type, an `abstract`
+class, and gets `this` back with `Pal.Restore(w, s)` as before. Each `[Restores("P")]` is a
+predicate over `@this`, the owner given back, and `Result`, the window as it was last
+seen. It says what the restore tells the caller about the owner.
+
+The method takes `this` whole, not a fraction of it. Its postcondition holds the window at its
+object record, so that the caller keeps its index (R9.23), and a trade that gives the owner back:
+
+```fstar
+ensures exists* (obj: B__obj) m.
+  B__inv_at var_result (hide obj) 1.0R m **
+  (forall* (lent_window: B__model).
+     trade (B__inv_at var_result (hide obj) 1.0R lent_window)
+           (exists* (lent_owner: C__model). C__inv var_this lent_owner ** pure (P)))
+```
+
+The trade is quantified over the window's model, so it holds after any calls on the window:
+dispatched calls keep its index. The callee must return `new W(…)` converted to its declared
+base `B`. `W` is a `[Lent]` window class whose immediate base is `B`, and `this` is passed
+to it once. The callee proves the trade with `intro`. It unpacks the window with
+`class_W__from_B_ghost` (a ghost form of R9.16's cast back), restores `W`, and proves `P`
+from `W`'s model. A `[Restores]` clause that `W` does not establish fails there and not in
+any caller.
+
+In the caller, `Pal.Restore(w, s)` eliminates the trade at the window's current model. A
+window that is dropped without a restore is given back when it goes out of scope, so the
+owner is never lost. Until then, using `s` is refused (PALCS0550), as it is for R9.24.
+
+PALCS0867 refuses:
+- `[Restores]` without `[return: Lends("this")]`;
+- an owner other than `this`;
+- a static, `abstract`, `virtual` or `override` lending method: a slot cannot prove a trade
+  for a class it does not know, except through a knot (R9.27);
+- a result that is not an object;
+- a body that does not return a window as described above;
+- a `Pal.Restore` whose owner is not the object the window was lent.
+
+The Pulse study is `test/pulse_facts/LentReturnFacts.fst`. The tests are `Plain<T>.Window`
+with the clients `LendView`, `LendViewDispatch` and `LendViewDropped` in
+`test/borrowed_dispatch/Window.cs`, and the `Lends*` and `RestoresWithoutLends` cases in
+`test/diagnostics`.
+
+**R9.26 — One dispatch encoding for every hierarchy.** `Pulse.Lib.CSharp.Dispatch` gives
+the generic package `vt slots = { impl; inv; tbl : slots impl inv }` and the generic object
+`obj slots = { pkg : vt slots; rep : pkg.impl; sub : dyn }`. It also gives `root_inv_at`,
+the receiver predicate that ties an object to its `dyn`. A root `C` emits:
+
+- the slots record `class_C__slots impl inv`, which lists its virtual methods (`vfn_*`) and
+  its `vshare` and `vgather`;
+- the constructor `class_C__mk_slots`;
+- `class_C__vtbl = vt class_C__slots` and `class_C__obj = obj class_C__slots`.
+
+A leaf vtable or a derived package `P` emits three definitions. `P_inv` is an `unfold`
+invariant. `P_slots` is the root's slots, built with `mk_slots`. `P` is the package
+`{ impl; inv; tbl }`. A derived view retypes its representation with `coerce_eq ()`: the two
+package types differ only in implicit indices that the unifier does not unfold. The emitted
+code is unchanged, and the encoding gives later rules a single obj type to name at every
+level.
+
+**R9.27 — A `virtual` method may lend its receiver, through a knot in the root's table.**
+R9.25 refuses a lending slot because the slot's postcondition names the root's own object
+type, which is not strictly positive in today's `stt`. A `[Divergent]` virtual method on an
+`abstract` root that returns the root itself (`public abstract Cell<T> View()`) is now a
+*knot* slot. Its type is guarded by `Dv`, which the positivity check accepts, and its
+dispatcher leaves `Dv` with `hide_div`, so it is a divergent member (D2 in
+`doc/divergence-plan.md`). Only code that calls a knot is divergent.
+
+The table and the object record cannot name each other, so a knot slot takes the
+receiver's *own class* as an argument:
+
+```fstar
+up: Dispatch.same_class impl inv  (* = y:impl -> o:obj slots{o.pkg.inv o.rep == inv y} *)
+```
+
+`up` turns a representation of the receiver's class back into a root object. The
+dispatcher passes `Dispatch.sibling ob`, which reattaches `ob`'s own package. A leaf
+exports `class_W__up` (its `obj_of`) for direct calls. An override that returns a new
+object of its own class builds it with `class_R__pack_up up` and proves the trade with the
+ghost `class_R__unpack_up up`, so the leaf's vtable does not depend on its own functions.
+
+The callee rules are R9.25's, with two more:
+
+- an override's receiver, held at its base's model (R9.7), is unfolded for the lend, and
+  the trade folds it back;
+- a window may *re-lend* its own `[Lent]` field (`new Lens(source)`). The receiver stays
+  open, and the trade gives the field back and closes it. This is refused unless the
+  window owns nothing besides what it was lent.
+
+In the caller, `Pal.Restore(w, s)` eliminates the trade with `Pulse.Lib.CSharp.Lend.give_back`,
+which takes the window predicate explicitly, so nested windows restore in any order. The
+lender keeps its record index. A direct call on a leaf presents the receiver at its base
+view and closes the view at the give-back.
+
+PALCS0868 refuses a knot slot that is declared below the root, is nullable or is not
+`[Divergent]`, and a class between the root and a leaf that inherits one. Classes whose knots construct each other form a cycle between their vtables. This is
+not supported yet and is not diagnosed: F* reports the module cycle. The tests are `test/virtual_lending` (`Cell<T>`, `Box<T>`, a re-lending `Lens<T>`
+and the `ViewClients` `Dispatched`, `Direct` and `Nested` clients), and the
+`KnotNotDivergent`, `KnotIntermediate` and `RelendOwnsMore` cases in `test/diagnostics`. The
+Pulse study is `test/pulse_facts/VirtualLendFacts.fst`.
+
+**R9.27a — A knot may be rooted at a concrete class, and its window holds the lender at the
+class's own leaf.** After R9.21's split, a `[Divergent] [return: Lends("this")] virtual` method on an
+open class `C` is a knot on `C`'s abstract half. Its body, which moves to `C__impl`, may
+return `new W(this)` for a `sealed` window `W : C`. A window onto a concrete class reads the
+lender's *representation* (a sorted-set view walks its owner's nodes), so `W`'s `[Lent]`
+field declared at `C` is retyped to `C__impl`. So are the constructor parameter it is
+assigned from and every use of either, and calls on them bind to `C__impl`'s implementations.
+Every object the field can be given is a `C__impl`: `this` in a body of the leaf, or another
+`W`'s field when a window re-lends (R9.27). Any other argument is a type error in F*, not an
+assumption. A subclass that shares `C`'s representation (R27.57) *is* a `C__impl`, so it
+may inherit the lending body.
+
+`W` inherits `C`'s fields (R9.21b), but they do not describe what a window is: its state is
+the lender's. So `W` declares its own `[Model]` over its `[Lent]` field, and overrides `C`'s
+`[Model]` member, made `protected virtual` for this, as the forgetting function (R9.21d).
+A window that instead kept its inherited fields in step with the lender would be stale
+after a re-lend, because the restore gives back the lender and not the copy.
+
+The test is `Concrete.cs` in `test/virtual_lending`: `Set<T>`, the window `Sub<T>`, and
+`SetClients`' `Dispatched` and `Nested`.
+
+**R9.27b — A knot may throw, and then it has lent nothing.** A lending knot with `[Throws]`
+has a slot whose result is `Effects.native_outcome exn ret`. The trade is only on the normal
+outcome. On the exceptional one the `raises` clause gives back the receiver at an
+existential `raised_owner` model, as the lender's own invariant, with no window. The
+dispatcher's cleanup re-folds and forgets the receiver on each path. A caller that lends
+an owned local and lets the exception escape takes it back from the `raises` clause, and
+releases it through R19.2a's adapter before the exception leaves. The test is
+`Throwing.cs` in `test/virtual_lending`: `Range<T>.Between(lo, hi)` throws when `lo > hi`.
+The clients are `RangeClients.Dispatched` and `RangeClients.Propagated`, which re-raises.
+
+**R9.27c — A lender may own a region.** A lender can own a region (R27) through an
+inherited field of a `[Region]` class. Its window then inherits that field, and with it a
+region of its own that it never uses. Three things follow:
+
+* *Re-lending.* A window's re-lend (R9.27a) frames the window's own regions with its cell.
+  Before the trade it states each region at its heap, together with the
+  `unshared` fact for each region-typed field, so the window it gives back is the window
+  it took.
+* *Restore.* R9.24's restore quantifies the window's region heaps in the facts it carries
+  out, and drops the window's regions with the cell.
+* *No dispatched share or gather.* A region owner is not shareable (R27.4): two halves
+  would hold heaps that nothing proves equal. If any class in a hierarchy is not
+  shareable, the hierarchy's vtable has no `vshare`/`vgather` slots, and neither does any
+  leaf's. Sharing such an object through its base is then not translated.
+
+The proof that a leaf's object is its own `up` (R9.27) unfolds only the vtable record. It
+does not normalize the whole term: the invariant's recursive spec functions over the
+region's tree need not stop unfolding. The test is `Region.cs` in `test/virtual_lending`:
+`RSet<T>.View()` returns `new RSub<T>(this)`, and `RSetClients.Cleared` views, clears,
+restores and reads.
+
+**R9.27d — A window does not inherit its base's invariant.** A `[Lent]` window inherits its
+base's fields (R9.21b), but not the base's `[Invariant]`. The window's inherited fields are
+its view onto the lender, and the lender owns what they point to. A base invariant that owns
+the object behind a field, as a spatial `[Invariant]` does, would claim an ownership the window
+does not have. So the window states its own invariants, as it states its own `[Model]`
+(R9.21d). A base body replicated at the window (R9.21b) that needs the base's invariant fails
+to verify there, which is sound. Such a member is overridden.
+
+A window's constructor may run more than field initialisations (R22.9), so long as its `[Lent]`
+field is assigned a parameter, once and at the top level. The window is allocated with that
+field already holding the parameter, in a cell beside the owner (R9.24). The body then runs over
+the open window. A base constructor inlined into the window's (R9.21c) can leave behind what
+the base's invariant owned, such as an empty cell's ownership. The window's own body disposes
+of it, by a lemma that consumes it.
+
+The test is `Spatial.cs` in `test/virtual_lending`. Its parts:
+
+* `SSet` owns a `[Plain]` `SCell` through the spatial invariant
+  `SpatialSpec.Holds(cell, Value(state), Pal.Permission())`. That invariant is defined in
+  `SpatialCells.fst`.
+* `SSub` is lent an `SSet` and releases the empty cell its inlined base constructor built.
+* `SSetClients.Viewed` views, writes through the window, restores and reads.
+
+**R9.27e — A window reads the lender's storage by leasing the lender's invariant.** A window
+whose inherited pointer aliases the lender's storage, as a `TreeSubSet`'s `root` points into
+its set's tree, does not own that storage. The lent owner's invariant, held at the leaf
+(`class_L__impl__inv`), does. A member of the window reads it in three steps:
+
+1. It takes the pointer from the owner, by a call, and the owner's model value into a ghost
+   local. Pulse cannot re-bind the owner's invariant while that invariant is leased out, so
+   later arguments name the ghost local and not `source.…`.
+2. A lemma written against `class_L__impl__inv` splits that invariant. It yields the spatial
+   assertion over the pointer and keeps the rest of the owner's record aside.
+3. The member reads, and the inverse lemma puts the owner's invariant back together.
+
+The window does not keep the pointer as an invariant. A re-lent owner can come back with
+another root, so the window re-reads the pointer before it uses it, as
+`TreeSubSet.VersionCheck` does. The window's own field cannot be updated in a reader,
+because a reader holds only a fraction of the window. A non-virtual member that returns the
+lender's field is wrong for a window whose model is the owner's, and fails to verify there.
+Such a member is virtual, and the window delegates it to the owner.
+
+The leaf types are not nameable in C#. The test names them through `[SpecType]` structs and
+passes them to the lemmas as `[GhostArg]`s.
+
+The test is `SpatialAlias.cs` in `test/virtual_lending`, with the lease lemmas in
+`SpatialLease.fst`. Its parts:
+
+* `ASet`'s model is its root and value.
+* `ASub`'s model is its owner's. Its `Get` reads the owner's cell under the lease.
+* `ASetClients.ReadThrough` views, reads through the window and restores.
 
 ### 9.12 Status
 
@@ -6062,6 +6415,14 @@ enumerable loans, performs its ordinary exceptional cleanup, and re-raises the
 same exception. Thus a live iterator restores its source and a temporary snapshot
 is reclaimed before the enclosing `raises` is required. No exception is assumed
 impossible; even an impossible path must discharge the enclosing exception contract.
+
+**R19.2a.** A raising virtual method's plain dispatcher `class_C_M` has the same kind of adapter,
+`class_C_M__outcome`, and a dispatched call with live local ownership goes through it,
+so an owned local that receives the call is released before the exception leaves.
+The adapter is checked like the function one. A reference result is stated at the
+`either`'s projection, so it is rewritten to the call's binder on the normal path. The
+tests are `OpenCellClients.LocalSnapshotOrThrow` in `test/generic_hierarchy` and
+`RangeClients.Propagated` in `test/virtual_lending`.
 
 Pulse does not yet support exception jumps in loop conditions. A direct raising
 call there uses a checked `__nothrow` adapter: it retains the callee's normal
@@ -13384,3 +13745,349 @@ verification result. Every original proof obligation and its dependent closure
 must check. The baseline includes the base set's enumerator family, but no
 specialized TreeSubSet enumerator proof modules; executable view-enumerator
 comparisons are not a proof of otherwise uncovered dynamic dispatch.
+
+## 40. Generic resource-aware dispatch: checked foundations
+
+**Status:** standalone resource-aware Pulse encodings (M0), plus generic
+value-slot hierarchy emission (M1) described in R40.7-R40.8. Resource-bearing
+virtual parameters/results and exception-aware slots are not yet enabled.
+See `doc/generic-dispatch-plan.md` for the remaining milestones.
+
+### R40.1. Parameterized contracts and representation hiding
+
+For generic parameters `A`, let `M A` be the public model. A descriptor contains
+an implementation type `I`, a predicate `owns : I -> perm -> M A -> slprop`,
+and operations universally quantified over the receiver and its initial model.
+Every implementation supplies the same slot contracts. Its private ownership
+predicate relates its representation to the public model; a client cannot
+inspect the representation to choose a stronger contract.
+
+`GenericDispatchFacts.fst` checks this with two type parameters, value reads and
+updates, a writable array argument, and an owned result. An array's resource is
+returned with its specified contents; allocating a result does not duplicate
+the receiver's resource. `copy_using_read` is a shared body calling a virtual
+slot while framing an array. `GenericRecursiveDispatchFacts.fst` implements the
+same contract using the existing inductive linked-node predicate, retaining tail
+ownership when the public head changes. This is not a new recursive-ownership
+axiom.
+
+### R40.2. Indexed witnesses survive dispatch and borrowing
+
+For an object descriptor `o` pairing a table with its implementation value,
+define:
+
+```text
+at(o, p, m)       = o.table.owns(o.value, p, m)
+indexed(x,o,p,m)  = pure(x == Dyn.mkdyn(o)) ** at(o,p,m)
+unindexed(x,p,m)  = exists o. indexed(x,o,p,m)
+```
+
+The descriptor index is erased, but must be retained when later ownership
+restoration depends on its identity. An unindexed call may open its existential,
+recover the runtime descriptor, invoke a slot, and repackage the postcondition.
+It cannot establish that its hidden witness equals an independently supplied
+descriptor merely from equal dynamic references: `Dyn.mkdyn` is not injective
+across arbitrary source types/universes.
+
+The studies reuse `Pulse.Lib.CSharp.Assumptions.recover` under its existing
+`x == Dyn.mkdyn(o)` hypothesis. They add no recovery axiom. Neither recovery nor
+a runtime cast manufactures ownership; the indexed predicate supplies it.
+
+`GenericBorrowedDispatchFacts.fst` verifies one indexed generic client for both
+an ordinary cell and a window backed by a differently shaped source cell and a
+private cache. After that same client returns, the retained index allows the
+borrower to restore the **updated** backing-owner resource and free the cache.
+The borrowed representation is not destroyed by a generic destructor.
+
+### R40.3. Physical permissions govern logically nonmutating slots
+
+A slot that may refresh a private cache requires full ownership in these
+studies, even when its public model is unchanged. The ordinary implementation
+may need less permission internally, but that does not justify a fractional
+public contract which another implementation cannot satisfy. The window's cache
+is either absent or consistent with the public value; updating the value
+invalidates the cache. A fractional cache-writing observation is rejected.
+
+This rule deliberately does not establish a general sharing/gathering rule for
+arbitrary writable views. Such a rule needs its own checked ownership
+decomposition and cannot be inferred from logical nonmutation.
+
+### R40.4. Native exception slots retain both exit resources
+
+An exception-aware slot uses Pulse's native exception marker:
+
+```text
+stt (native_outcome exn R) pre
+    (fun outcome -> exit_post normal_post exceptional_post outcome)
+```
+
+Both postconditions come from the common contract. When the dispatch wrapper
+must rebuild an indexed invariant before propagating an exception, it exposes
+the outcome as data, rebuilds ownership on each branch, returns the normal
+result, or re-raises the exception. `GenericExceptionDispatchFacts.fst` checks
+this for a generic update that can throw **after** mutation: both exits own the
+new value. A catch does not imply rollback, and a client claiming the old state
+is rejected.
+
+### R40.5. Resource-producing iterator slots
+
+`GenericIteratorDispatchFacts.fst` extends an abstract source table with an
+abstract cursor type and a cursor-state predicate. Starting an iterator
+transfers source ownership into that predicate. Moving preserves it; `Current`
+requires the valid-current state; release returns the source resource.
+The client uses neither concrete source nor cursor representations.
+
+The checked one-element iterator works with ordinary and cache-writing borrowed
+sources. Exhausted and never-advanced iterators both support release. Negative
+controls reject `Current` before a successful move and two cursors made from
+the same exclusive source resource. This is an ownership/slot ABI study, not a
+claim that the general C# enumerable interface or SortedSet enumerator has
+already been migrated.
+
+### R40.6. Operation domains belong to the common contract
+
+`DispatchDomainFacts.fst` gives the public model an optional interval. An absent
+interval admits all machine-integer values. The shared update contract has no
+extra receiver-specific precondition:
+
+```text
+pre:    owns(x, old)
+normal: owns(x, (value, old.bounds)) ** pure(accepts(old.bounds, value))
+error:  owns(x, old) **
+        pure(is_range_error(error) /\ not accepts(old.bounds, value))
+```
+
+An ordinary cell projects to the unbounded model. A bounded implementation
+checks the actual stored interval before updating; rejection leaves the cell
+unchanged. One abstract client proves normal update from the public domain
+condition; another catches an out-of-domain rejection and retains the old state.
+Slot installation rejects a stronger override precondition and a weaker normal
+guarantee.
+
+For SortedSet, the analogous domain must additionally retain the existing
+ordering, capacity, and exact-content facts. A normal-return precondition may
+exclude the actual range error, but cannot exclude otherwise valid calls simply
+to fit an implementation proof. These studies do not change SortedSet's public
+model or claim to resolve its version-collision limitations.
+
+### Checking and trust boundary
+
+Run `make -s -j4 -C test/pulse_facts all`. The six new studies use expected
+failure codes `19` (unproved logical contract/equality) and `228` (Pulse resource
+proof failure), rather than accepting arbitrary parser or type errors as
+negative successes. No new admissions, assumed contracts, SMT-skipping options,
+or dynamic-reference injectivity assumptions are introduced. Compiler-generated resource slots and inherited open-class self calls remain
+gates for later milestones; R40.8 covers the generated value-slot regressions.
+
+### R40.7. Instantiated ancestry and simultaneous substitution
+
+The IR stores an immediate base as an `IrClassType`, not just its declaration
+name. Its arguments are expressed in the child's parameter context. To view a
+constructed child at an ancestor, bind the child's parameters to its actual
+arguments, substitute simultaneously into the immediate base, then repeat.
+Substitution does not recursively substitute its own replacements: exchanging
+two parameter names must exchange them, not collapse them.
+
+Substitution traverses composite types, including user specification types,
+ghosts, delegates, enumerable scalar protocols, and nominal cast targets,
+preserving nullability and representation/equality-storage flags. Open-class
+splitting retains the generic receiver arguments and makes the generated leaf's
+base the original class applied to its declaration parameters. An override's
+receiver model and observation type use its instantiated ancestor, not the
+leaf's argument list.
+
+These metadata and receiver-planning rules are implemented and covered by
+`make -s -C test hierarchy-ir`. Unit manifests retain source identities and
+hashes; `UnitGraph` reconstructs this IR by lowering referenced sources, rather
+than serializing a second, potentially divergent hierarchy representation.
+Generic hierarchy emission uses the rules below. Resource shapes still outside
+the slot ABI remain refused.
+
+### R40.8. Generic value slots, open-class splitting, and separate clients
+
+The existing hierarchy emitter parameterizes the model, vtable, object record,
+reference type, invariants, projections, and cast lemmas using the class's
+`TypeBinders`, including its equality dictionaries. Type constructors take
+explicit type arguments; proof helpers infer them from typed values. Dispatch
+wrappers take explicit class arguments before the receiver, matching ordinary
+generic calls. Existential object-witness assertions name their type arguments
+explicitly, including parameters absent from the model's underlying type.
+
+Inherited signatures and pure clauses are instantiated structurally in the IR.
+A generic equality remains equality of values when instantiated at a machine
+integer, rather than silently changing the slot's postcondition to equality of
+numeric projections. Generic arguments to specification operations retain their
+program representation. Each hierarchy edge presents the child's checked slots
+at the instantiated parent model. Upcast chains carry the constructed type at
+every edge, including the types of their erased model binders.
+
+An open class's generated implementation leaf retains its receiver arguments,
+and its constructor allocates that instantiated leaf before upcasting to the
+declared result. Closing an override stores its model witness in an **erased**
+binder: the public model may be a generic value obtained from ghost array
+contents, not an executable value that can be materialized.
+
+A referenced source-declared abstract class with an abstract hierarchy IR
+declaration may acquire new subclasses in a later unit. R40.13 extends this to
+exported open-class templates, but not exact-only representations. No already
+verified base client is specialized or re-emitted for the new leaf.
+
+`test/generic_hierarchy` checks direct, renamed/reordered, closed-generic, and
+intermediate-base implementations, a shared client, multi-edge upcasts, and a
+generic open class's constructor and virtual methods. Its controls freshly
+check an override, then reject returning the new value instead of the promised
+old value, a false client assertion, and a stronger override precondition.
+`test/generic_hierarchy_client` adds an array-backed implementation in a separate
+unit and calls the existing generic client. These are value slots with private
+resource-bearing representations, not yet resource-bearing slot signatures.
+Higher-rank method-generic virtual slots remain refused with `PALCS0545`.
+R40.13 adds inherited generic bodies and self-call checking. Constructing a
+generic open class's own generated leaf does not require inherited-body
+specialization.
+
+### R40.9. One contract plan for array-bearing slots
+
+The slot type, derived adapter, indexed wrapper, and plain wrapper now use
+`MethodPlan`, as an ordinary method does. A receiver binding supplies only its
+representation type, model view, and ownership predicate; parameter ownership,
+pre/post scopes, existential post-state models, and pure/resource clauses are
+computed by the shared planner. Slot binders follow the ordinary method order.
+The existing indexed pack/unpack proof restores the receiver while framing the
+other resources.
+
+Array parameters own their contents, or borrow them at the base declaration's
+fraction. Override parameters inherit that metadata. Mutable arrays return a
+post-state sequence and retain their length on both exits; fractional arrays retain their original contents. An array
+result transfers ownership of its contents to the caller. The same rules apply
+when an intermediate class forwards a slot through its derived vtable.
+
+`test/generic_hierarchy/Resources.cs` checks generic array borrowing and exchange,
+a concrete-element owned array result, inherited parameter permissions, and a
+base-typed client with precise contents assertions. Controls reject an incorrect
+exchange and writing through an inherited fractional parameter. Default-value
+evidence for generic allocation in overrides remains unfinished; these results
+do not claim the whole resource-aware ABI.
+
+### R40.10. Exception-aware slot cleanup
+
+A throwing slot has result `native_outcome exn R` and an explicitly eta-expanded
+`exit_post` over the shared plan's normal and exceptional postconditions. A
+private adapter exposes that outcome as data. Each derived/indexed/plain wrapper
+restores its receiver ownership on both branches, then returns the normal value
+or re-raises the exception. Exceptional postconditions contain the parameter
+resources, not ownership of a result that was never returned. Overrides inherit
+the base's throws clauses; an override-local replacement contract is rejected.
+
+The explicit outcome lambda follows `GenericExceptionDispatchFacts`: a partially
+applied `exit_post` does not elaborate the raw-outcome invocation as a stateful
+call in the pinned Pulse version. `Resources.cs` checks mutation-before-throw,
+resource restoration through intermediate/base dispatch, array length retained
+through a catch invariant, and an owned result on the normal exit of a throwing
+slot. These contracts do not assert rollback on exceptions.
+
+### R40.11. Owned objects, by-reference values, and recursive representations
+
+The shared slot plan also handles owned object parameters/results and
+value-typed `ref`/`out` parameters. A full non-consuming object argument may
+change its model regardless of the override's particular body; an existential
+post-state is part of the shared contract. A fractional argument retains its
+model. The override uses the same rule, and must prove the declared contents
+guarantees in addition to returning the resources.
+
+`Resources.cs` checks object creation, borrowing, mutation, exceptional
+restoration, and ref/out contents through an intermediate class. Its controls
+reject an incorrect owned-result value and a wrong ref update.
+
+`Recursive.cs` checks a leaf whose private representation owns a two-node
+generic inductive list. The recursive node does not participate in the public
+hierarchy. Its instance methods open and close ownership with the existing
+`elim_cons`/`intro` helpers; a read-only close rewrites the reconstructed model
+back to the original erased model and retains the original permission.
+Constructor calls and constructor initializers preserve their parameter types,
+so existing nullable ownership conversions are applied to constructor arguments
+as they are to ordinary calls. No recursive/hierarchy refusal is removed.
+
+### R40.11a. Plain references in slots
+
+A `[Plain]` class owns nothing (R12.1). What it points to is owned by whichever spatial
+assertion names it. So a slot passes a `[Plain]` reference as a value parameter or result,
+as it passes a primitive. Non-virtual members of an open class are slots too (R9.21), so a
+lender with a `[Plain]` root can return it. `SpatialAlias.cs`'s `RootOf` is the test.
+
+### R40.12. Capture implementation-specific default evidence
+
+A slot implementation allocating `new T[n]` needs `has_default T`; its abstract
+contract need not. Concrete vtable values bind the dictionaries required by
+their overrides and capture them in the installed closures. Object packaging
+and concrete cast helpers bind the same evidence. Neither the abstract slot ABI
+nor a base-typed client acquires a requirement from an implementation body.
+
+Default propagation reaches a fixed point across ordinary calls, concrete
+hierarchy conversions, and generated open-class constructor upcasts. It maps
+the concrete class's required parameters to the actual type arguments rather
+than assuming the base and leaf parameter lists agree. Open-class splitting
+retains body requirements only on the implementation half. Its moved contracts,
+including throws, are cleared before normal contract inheritance.
+
+`GenericDefaultDispatchFacts.fst` checks the closure encoding independently.
+`Defaults.cs`, `Resources.cs`, `OpenCell.cs`, and the later-unit client check
+generic allocation with precise contents, reordered/extra parameters, closed
+instantiations, intermediate forwarding, open constructors, and throwing slots.
+Negative controls reject a default-filled snapshot where the stored value is
+promised; interface checks prevent implementation evidence leaking to clients.
+
+### R40.13. Inherited bodies and selected base implementations
+
+Open-class flattening substitutes body types, local types, call arguments, and
+inherited invariants using the constructed base edge. Receiver parameters use
+the derived class's parameter order, not the base's order with a renamed head.
+Base constructor parameters and locals are alpha-renamed before their bodies
+are incorporated, so a base argument does not shadow a derived parameter.
+
+Within a concrete implementation, calls on `this` bind to that actual leaf's
+implementation. A base-qualified call is distinct IR: it selects a copy of the
+named base body on the same receiver. That copy's virtual self-calls still bind
+to the actual leaf. These are source-body copies, retaining source locations,
+not new executable algorithms or alternative contracts.
+
+The old R4.10c mixed field/self-call refusal is replaced by checked invariant
+closing and reopening at the call. A mutating close names its projected model
+at the instantiated base model type before calling; reopening recovers the
+private model from the returned view. A false intermediate invariant is a proof
+failure, not assumed valid.
+
+The abstract half retains its original open-class representation/body template.
+Referenced-unit reconstruction carries this metadata, permitting later-unit
+extension when that template exists. An exact-only representation has no such
+template and remains ineligible.
+
+`Inherited.cs` checks read-only and mutating calls, selected base bodies,
+reordered/closed instantiations, inherited generic array allocation, and
+constructor parameter shadowing. A later-unit leaf reuses the original generic
+client. CLR results and reference identity are checked alongside the emitted
+call targets; a negative proof control breaks the invariant before a self-call.
+`Construction.cs` extends the existing allocate-first constructor path to an
+open class's implementation leaf. Calls execute on that same allocated object,
+using the checked receiver bracket; the completed object is upcast on return.
+The dictionaries needed to initialize generic fields at their CLR defaults
+are propagated only when that constructor path is used.
+
+Derived instance field initializers execute before the selected base
+constructor body, while a `this(...)` chain initializes fields only at its
+terminal constructor. A negative control changes a derived initializer to a
+value violating the invariant observed by a base-constructor virtual call.
+Constructor-time calls must establish the receiver invariant just like other
+calls; no weaker partial-object contract is assumed. Arbitrary casts of an
+unknown dynamic implementation remain a separate pending gate.
+
+Constructor-chain calls have explicit IR metadata, so an ordinary allocation
+statement is not mistaken for `base(...)` or `this(...)`. Implicit parameterless
+base calls are included. A constructor self-call before initialization of a
+non-null array/comparer field is refused: the allocate-first path's temporary
+stand-in must not be observed as though it were the CLR's null value. "Before initialization" is
+judged per path: blocks and both branches of an `if` are followed, so a call on a
+branch that has already assigned every such field is accepted (`List<T>(IEnumerable<T>)`
+assigns `_items` before its loop calls `Add`), and a call after an `if` is refused
+unless both branches assign them. Any other compound statement is judged as a whole
+(`StandInCallOnOnePath`).
+`ConstructorCallBeforeArrayInit.cs` pins that refusal.
