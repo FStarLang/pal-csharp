@@ -36,6 +36,8 @@ all: $(CACHE_DIR)/PulseFacts.fst.checked $(CACHE_DIR)/StructFacts.fst.checked \
      $(CACHE_DIR)/LentReturnFacts.fst.checked \
      $(CACHE_DIR)/VirtualLendFacts.fst.checked \
      $(CACHE_DIR)/DivergenceFacts.fst.checked \
+     $(CACHE_DIR)/OwnedCastFacts.fst.checked \
+     $(CACHE_DIR)/OwnedCastFull.fst.checked \
      $(CACHE_DIR)/DivergenceControl.rejected
 
 $(CACHE_DIR)/GenericDispatchFacts.fst.checked: GenericDispatchFacts.fst
@@ -171,6 +173,14 @@ $(CACHE_DIR)/DivergenceFacts.fst.checked: DivergenceFacts.fst
 	$(FSTAR_EXE) $(FSTAR_OPTIONS) DivergenceFacts.fst
 
 # Expected to fail: a total fn may not call stt_div code.
+$(CACHE_DIR)/OwnedCastFacts.fst.checked: OwnedCastFacts.fst
+	@mkdir -p $(CACHE_DIR)
+	$(FSTAR_EXE) $(FSTAR_OPTIONS) OwnedCastFacts.fst
+
+$(CACHE_DIR)/OwnedCastFull.fst.checked: OwnedCastFull.fst
+	@mkdir -p $(CACHE_DIR)
+	$(FSTAR_EXE) $(FSTAR_OPTIONS) OwnedCastFull.fst
+
 $(CACHE_DIR)/DivergenceControl.rejected: DivergenceControl.fst
 	@mkdir -p $(CACHE_DIR)
 	@if $(FSTAR_EXE) $(FSTAR_OPTIONS) DivergenceControl.fst > $@.log 2>&1; then \

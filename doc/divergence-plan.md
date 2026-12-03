@@ -47,6 +47,25 @@ unbounded waits are `stt_div` in Pulse.
 * **`recover` stays total.** R9.13 needs a witness at the recovered type. A knot would need
   a witness whose type mentions the invariant that holds it, which positivity rejects.
 
+### Ownership does not make the type test total
+
+A tempting middle ground: a total test that demands the tested object's ownership at its
+root type and passes it on at the recovered class. The idea is that a knot would need an
+object whose ownership contains itself, which a finite heap cannot hold. That argument is
+wrong, because the knot runs through code, not through ownership. Two studies in
+`test/pulse_facts` close it as terminating `fn`s:
+
+* `OwnedCastFacts.fst` demands a fraction. `K` holds a `D` whose slot casts its argument
+  to `K`, splits it, and calls the slot in `K`'s field with the other half. The fractions
+  halve forever.
+* `OwnedCastFull.fst` demands full ownership. The slot reads its code out of `K`'s field,
+  closes `K` again whole, and calls that code on a fresh receiver. Code read from the heap
+  is a duplicable value.
+
+So the test stays in `stt_div`. A trusted annotation that treats it as total would be a
+termination assumption about the program. On a Pulse whose `stt` is total and adequate,
+such an assumption at a site that is in fact a knot would let F* derive `False`.
+
 ## Milestones
 
 **D0. Study.** Done. `DivergenceFacts.fst` and `DivergenceControl.fst`, both checked by
