@@ -122,6 +122,28 @@ To translate and verify one program:
 palcs -o out MyProgram.cs        # C# ─► Pulse
 ```
 
+### Trying the .NET tool package
+
+`FStarLang.PalCSharp.Tool` targets .NET 10 and includes `palcs` and its
+`Pulse.Lib.CSharp.*` support sources. To try a local build, run this command from the
+repository root:
+
+```bash
+dotnet pack src/Pal.Tool/Pal.Tool.csproj -c Release -o /tmp/pal-feed -p:PackageVersion=0.0.0-local.1
+```
+
+In a separate project, create a tool manifest and install that version from the local feed:
+
+```bash
+dotnet new tool-manifest
+dotnet tool install FStarLang.PalCSharp.Tool --local --version 0.0.0-local.1 --add-source /tmp/pal-feed
+dotnet tool run palcs -o out MyProgram.cs
+dotnet tool run palcs --print-pulse-dir
+```
+
+The last command prints the support library directory for an F*/Pulse include path.
+Install the compatible F*/Pulse toolchain separately to verify the generated modules.
+
 The F\* version is pinned and used by both local builds and CI, so the two cannot drift.
 There are two kinds of pin. [`tools/fstar-version.txt`](tools/fstar-version.txt) names a
 nightly binary release, which bundles Pulse. [`tools/fstar-source.txt`](tools/fstar-source.txt),
