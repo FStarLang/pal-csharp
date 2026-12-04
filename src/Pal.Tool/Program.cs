@@ -26,6 +26,19 @@ public static class Program
 {
     public static int Main(string[] args)
     {
+        if (args is ["--print-pulse-dir"])
+        {
+            var pulseDirectory = Path.Combine(AppContext.BaseDirectory, "pulse");
+            if (!Directory.Exists(pulseDirectory))
+            {
+                Console.Error.WriteLine($"palcs: Pulse support library not found at {pulseDirectory}");
+                return 1;
+            }
+
+            Console.WriteLine(pulseDirectory);
+            return 0;
+        }
+
         var sources = new List<string>();
         var output = ".";
         var report = args.Length > 0 && args[0] == "report";
@@ -258,6 +271,7 @@ public static class Program
 
           palcs [options] <file.cs>...
           palcs report -o DIR          < fstar --message_format json output
+          palcs --print-pulse-dir      print the bundled Pulse support library directory
 
         The second form maps F*'s messages about the generated Pulse back onto the C# they
         came from, writing `DIR/verification.txt` for an editor and printing them for a
