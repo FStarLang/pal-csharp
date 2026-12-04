@@ -4,7 +4,10 @@
 .PHONY: all clean
 
 all:
-	@dotnet run -v q --nologo --project Erasure.csproj
+	@mkdir -p ../../src/Pal.Annotations/obj
+	@flock --close ../../src/Pal.Annotations/obj/pal-tests.lock \
+		dotnet run -v q --nologo --project Erasure.csproj
+	@bash package.sh
 
 clean:
 	@rm -rf bin obj
