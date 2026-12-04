@@ -184,6 +184,45 @@ says *nothing* about a program pal-csharp accepts. A spurious diagnostic is invi
 proof and is the first thing a contributor sees, so it is gated. The diagnostics cases are
 excluded, for the reason they are red above.
 
+### Trying the analyzer package
+
+The `FStarLang.PalCSharp.Analyzers` package loads the PAL diagnostics into an external
+C# project that references `FStarLang.PalCSharp.Annotations`. The package check exercises
+the analyzer with the .NET 10 SDK and its Roslyn compiler.
+
+The analyzer inspects the project's entire C# compilation. Unannotated code can also
+produce PAL diagnostics, such as `PALCS0624` for decimal arithmetic. To verify a selected
+core, place it in a separate class library, reference the two PAL packages there, and
+reference that library from the application.
+
+To try a local build, pack both projects from the repository root:
+
+```bash
+dotnet pack src/Pal.Annotations/Pal.Annotations.csproj -c Release -o /tmp/pal-feed -p:PackageVersion=0.0.0-local.1
+dotnet pack src/Pal.Analyzers/Pal.Analyzers.csproj -c Release -o /tmp/pal-feed -p:PackageVersion=0.0.0-local.1
+```
+
+In the external project's `.csproj`, add both packages at the same version and restore from
+the local feed. `PrivateAssets` keeps the analyzer reference private to that project.
+
+```xml
+<ItemGroup>
+  <PackageReference Include="FStarLang.PalCSharp.Annotations" Version="0.0.0-local.1" />
+  <PackageReference Include="FStarLang.PalCSharp.Analyzers" Version="0.0.0-local.1" PrivateAssets="all" />
+  <AdditionalFiles Include="out/verification.txt" Condition="Exists('out/verification.txt')" />
+</ItemGroup>
+```
+
+When `palcs report -o out` runs from the project directory, it writes
+`out/verification.txt`. The `AdditionalFiles` item lets the analyzer report those proof
+failures in subsequent builds. If the report uses a different output directory, update
+both the `Include` and `Condition` paths to that directory's `verification.txt`.
+
+```bash
+dotnet restore --source /tmp/pal-feed --source https://api.nuget.org/v3/index.json
+dotnet build --no-restore
+```
+
 ### Continuous integration
 
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs `make test` — the same gate,
