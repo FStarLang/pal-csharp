@@ -190,6 +190,11 @@ The `FStarLang.PalCSharp.Analyzers` package loads the PAL diagnostics into an ex
 C# project that references `FStarLang.PalCSharp.Annotations`. The package check exercises
 the analyzer with the .NET 10 SDK and its Roslyn compiler.
 
+The analyzer inspects the project's entire C# compilation. Unannotated code can also
+produce PAL diagnostics, such as `PALCS0624` for decimal arithmetic. To verify a selected
+core, place it in a separate class library, reference the two PAL packages there, and
+reference that library from the application.
+
 To try a local build, pack both projects from the repository root:
 
 ```bash
@@ -204,8 +209,14 @@ the local feed. `PrivateAssets` keeps the analyzer reference private to that pro
 <ItemGroup>
   <PackageReference Include="FStarLang.PalCSharp.Annotations" Version="0.0.0-local.1" />
   <PackageReference Include="FStarLang.PalCSharp.Analyzers" Version="0.0.0-local.1" PrivateAssets="all" />
+  <AdditionalFiles Include="out/verification.txt" Condition="Exists('out/verification.txt')" />
 </ItemGroup>
 ```
+
+When `palcs report -o out` runs from the project directory, it writes
+`out/verification.txt`. The `AdditionalFiles` item lets the analyzer report those proof
+failures in subsequent builds. If the report uses a different output directory, update
+both the `Include` and `Condition` paths to that directory's `verification.txt`.
 
 ```bash
 dotnet restore --source /tmp/pal-feed --source https://api.nuget.org/v3/index.json
