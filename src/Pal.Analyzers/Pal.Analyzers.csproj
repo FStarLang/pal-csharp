@@ -16,6 +16,15 @@
     <EnforceCodeStyleInBuild>false</EnforceCodeStyleInBuild>
     <IncludeBuildOutput>false</IncludeBuildOutput>
     <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
+    <PackageId>FStarLang.PalCSharp.Analyzers</PackageId>
+    <Authors>FStarLang</Authors>
+    <Description>Roslyn diagnostics for pal-csharp, a proof annotation language for C#.</Description>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/FStarLang/pal-csharp</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/FStarLang/pal-csharp</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+    <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);IncludeAnalyzerAssemblies</TargetsForTfmSpecificContentInPackage>
   </PropertyGroup>
 
   <!--
@@ -29,5 +38,13 @@
   <ItemGroup>
     <ProjectReference Include="../Pal.Compiler/Pal.Compiler.csproj" />
   </ItemGroup>
+
+  <Target Name="IncludeAnalyzerAssemblies">
+    <ItemGroup>
+      <TfmSpecificPackageFile Include="$(TargetDir)Pal.Analyzers.dll" PackagePath="analyzers/dotnet/cs" />
+      <TfmSpecificPackageFile Include="$(TargetDir)Pal.Compiler.dll" PackagePath="analyzers/dotnet/cs" />
+      <TfmSpecificPackageFile Include="$(TargetDir)Pal.Annotations.dll" PackagePath="analyzers/dotnet/cs" />
+    </ItemGroup>
+  </Target>
 
 </Project>
