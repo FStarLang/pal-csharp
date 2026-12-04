@@ -46,8 +46,19 @@ make_project() {
     local dir="$WORK_DIR/$name"
     mkdir -p "$dir"
     cp "$source" "$dir/Case.cs"
-    cat > "$dir/Consumer.csproj" <<EOF
-<Project Sdk="Microsoft.NET.Sdk">
+    # Use the README's exact consumer configuration so that its package references and
+    # AdditionalFiles wiring are exercised together.
+    python3 - "$ROOT/README.md" "$dir/Consumer.csproj" "$VERSION" <<'PY'
+from pathlib import Path
+import sys
+
+readme = Path(sys.argv[1]).read_text()
+section = readme.split("### Trying the analyzer package\n", 1)[1]
+section = section.split("\n### ", 1)[0]
+example = section.split("```xml\n", 1)[1].split("\n```", 1)[0]
+assert example.count("0.0.0-local.1") == 2
+example = example.replace("0.0.0-local.1", sys.argv[3])
+Path(sys.argv[2]).write_text('''<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>disable</Nullable>
@@ -55,15 +66,8 @@ make_project() {
     <NoWarn>CS0169;CS0414;CS0649</NoWarn>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
-  <ItemGroup>
-    <PackageReference Include="FStarLang.PalCSharp.Annotations" Version="$VERSION" />
-    <PackageReference Include="FStarLang.PalCSharp.Analyzers" Version="$VERSION" PrivateAssets="all" />
-  </ItemGroup>
-  <ItemGroup>
-    <AdditionalFiles Include="out/verification.txt" Condition="Exists('out/verification.txt')" />
-  </ItemGroup>
-</Project>
-EOF
+''' + example + '\n</Project>\n')
+PY
     dotnet restore "$dir/Consumer.csproj" --source "$FEED" --nologo --verbosity quiet
 }
 
@@ -72,6 +76,7 @@ dotnet build "$WORK_DIR/good/Consumer.csproj" --no-restore --configuration Relea
 test ! -f "$WORK_DIR/good/bin/Release/net10.0/Pal.Analyzers.dll"
 test ! -f "$WORK_DIR/good/bin/Release/net10.0/Pal.Compiler.dll"
 
+# This unannotated method is still checked because it is in the same compilation.
 make_project invalid "$ROOT/test/diagnostics/cases/DecimalArithmetic.cs"
 if dotnet build "$WORK_DIR/invalid/Consumer.csproj" --no-restore --nologo --verbosity quiet \
     > "$WORK_DIR/invalid.log" 2>&1; then
@@ -85,6 +90,7 @@ if grep -qE 'CS8032|AD0001' "$WORK_DIR/invalid.log"; then
 fi
 
 make_project verification "$ROOT/test/counter_class/Counter.cs"
+dotnet build "$WORK_DIR/verification/Consumer.csproj" --no-restore --nologo --verbosity quiet
 mkdir -p "$WORK_DIR/verification/out"
 printf 'PALCS0600\tCase.cs\t1\t1\t1\t6\tError\tcould not prove the invariant\n' \
     > "$WORK_DIR/verification/out/verification.txt"
@@ -94,4 +100,6 @@ if dotnet build "$WORK_DIR/verification/Consumer.csproj" --no-restore --nologo -
     exit 1
 fi
 grep -q 'PALCS0600.*could not prove the invariant' "$WORK_DIR/verification.log"
+printf '# no verification errors\n' > "$WORK_DIR/verification/out/verification.txt"
+dotnet build "$WORK_DIR/verification/Consumer.csproj" --no-restore --nologo --verbosity quiet
 echo "analyzer package: OK"
