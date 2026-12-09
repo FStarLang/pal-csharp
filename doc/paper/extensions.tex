@@ -1,0 +1,307 @@
+\section{Extending the design: storage, values, and exceptional control}
+\label{sec:extensions}
+
+The core separates a value from the resource that licenses access to
+mutable storage. Arrays and spans make that distinction especially
+useful. Structs show when there is no separately owned object at all.
+Exceptions add another exit to the contract rather than abandoning
+ownership reasoning when a method fails.
+
+\subsection{Arrays: describe the contents, not just the length}
+
+Add \(\tau[]\), allocation, length, and indexing to the core. The array
+value \(a\) is paired with a resource \(\mathsf{Arr}(a,p,s)\), where
+\(s\) is the logical sequence of current elements. The read and write
+rules are
+\begin{align*}
+\hoare{\mathsf{Arr}(a,p,s)\sep\pure{0\le i<|s|}}
+      {\mathsf{read}(a,i)}
+      {\lambda v.\mathsf{Arr}(a,p,s)\sep\pure{v=s[i]}},\\
+\hoare{\mathsf{Arr}(a,1,s)\sep\pure{0\le i<|s|}}
+      {\mathsf{write}(a,i,v)}
+      {\mathsf{Arr}(a,1,s[i\leftarrow v])}.
+\end{align*}
+
+\textbf{A concrete update.} For source \code{a[i] = 0}, let its entry
+contents be \(s\). The translation reads the index once, proves its
+bounds, and writes through the array adapter. The new model is exactly
+\(s[i\leftarrow0]\), not merely ``some sequence of the same length.''
+The rule says both that position \(i\) is now zero and that every other
+position is unchanged. A source contract names this state through
+\code{Contents(a)} and the old state through \code{Old(Contents(a))}.
+
+A class that owns an array includes its contents resource in the class
+predicate, just as the core includes owned child objects. An array of
+references, however, does not automatically own everything reachable
+through those references. Owning the element slots and owning their
+pointees are separate matters.
+
+Lengths illustrate why the representation matters to trust. A CLR array
+has a nonnegative \code{Int32} length, whereas the target's general array
+library has a different indexing type. The \cs\ adapter packages storage
+with an immutable bounded length and a refinement relating the two.
+Consequently, \code{a.Length} is an executable projection with a justified
+bound. It is not supported by an axiom claiming that \emph{every} raw
+Pulse array is short enough. An earlier such axiom was inconsistent;
+the adversarial test and repair are discussed in
+Appendix~\ref{sec:assurance}.
+
+\subsection{A borrowed window: clear part of an array}
+\label{sec:spans}
+
+Consider the following method from
+\mainref{test/array_view/ArrayViews.cs}{L132-L151}{ArrayViews}.
+The contract states what happens both inside and outside a range:
+\begin{lstlisting}
+[Requires("0 <= from && 0 <= count && " +
+          "from + count <= Contents(a).Length")]
+[Ensures("Contents(a).Length == Old(Contents(a)).Length")]
+[Ensures("Forall((int k) => Implies(from <= k && " +
+          "k < from + count, Contents(a)[k] == 0))")]
+[Ensures("Forall((int k) => Implies(0 <= k && " +
+          "k < Contents(a).Length && " +
+          "(k < from || from + count <= k), " +
+          "Contents(a)[k] == Old(Contents(a))[k]))")]
+public static void ClearRange(int[] a, int from, int count) {
+    Span<int> w = a.AsSpan(from, count);
+    Clear(w);
+    Pal.Restore(w);
+}
+\end{lstlisting}
+A span is a window into storage, not a copy. Set \(i=from\) and
+\(j=from+count\). Borrowing transforms the resource:
+\begin{align}
+\mathsf{Arr}(a,p,s)
+ &\xrightarrow{\mathsf{borrow}(a,i,j-i)}
+ \mathsf{Slice}(w,p,s[i:j])\sep
+ \mathsf{Receipt}(a,w,p,i,j,s),\label{eq:borrow}\\
+\mathsf{Slice}(w,p,t)\sep\mathsf{Receipt}(a,w,p,i,j,s)
+ &\xrightarrow{\mathsf{restore}(w)}
+ \mathsf{Arr}(a,p,\mathsf{splice}(s,i,j,t)).
+\label{eq:restore}
+\end{align}
+The bounds are \(0\le i\le j\le|s|\); the receipt also enforces the
+window length. Here
+\[
+\mathsf{splice}(s,i,j,t)=
+s[0:i]\mathbin{+\!\!+}t\mathbin{+\!\!+}s[j:|s|].
+\]
+
+\textbf{In \code{ClearRange}.} \code{AsSpan} consumes the parent
+permission and produces the window and receipt. \code{Clear} changes
+the window's contents to zeros. \code{Restore} returns ownership of the
+array with model
+\[
+s'=s[0:i]\mathbin{+\!\!+}\mathsf{zeros}(j-i)
+                   \mathbin{+\!\!+}s[j:|s|].
+\]
+This expression entails all three postconditions. The procedure that
+clears the window need not know anything about the prefix and suffix
+retained by the receipt.
+
+The parent permission is unavailable until restoration. Omitting
+\code{Pal.Restore(w)} is not a harmless annotation change: it leaves
+the caller unable to supply the array resource in its postcondition.
+Nested spans restore inside out. \code{ReadOnlySpan<T>} uses a
+fractional permission, so read aliases are possible, but two overlapping
+writable windows are not justified by duplicating full ownership.
+These rules are an explicit borrowing protocol, not an inferred
+borrow checker for all legal \cs\ aliasing.
+
+\subsection{The loop proof inside the window}
+
+Here is the executable body of \code{Clear}, with its proof annotations:
+\begin{lstlisting}
+int n = a.Length;
+int i = 0;
+while (i < n) {
+    Pal.Invariant(n == Pal.Contents(a).Length);
+    Pal.Invariant(0 <= i && i <= n);
+    Pal.Invariant(ViewSpec.ZeroBelow(Pal.Contents(a), i));
+    Pal.Decreases(n - i);
+    a[i] = 0;
+    i++;
+}
+\end{lstlisting}
+\code{ZeroBelow(s,i)} is a named \code{[Spec]} function stating that
+every valid index below \(i\) contains zero. Giving this predicate a
+sequence argument avoids capturing a \code{ref struct} span in a
+\cs\ lambda.
+
+The loop rule asks for initialization, preservation, exit, and decrease:
+\[
+P\vdash J,\qquad
+\hoare{J\sep\pure b}{t}{J},\qquad
+J\sep\pure{\neg b}\vdash Q,\qquad d_{\mathrm{next}}<d.
+\tag{Loop}
+\]
+\textbf{For this source}, the spatial and pure invariant together are
+\[
+J=\mathsf{Slice}(a,1,t)\sep
+\pure{|t|=n\land0\le i\le n\land
+           \forall k.\ 0\le k<i\Rightarrow t[k]=0}.
+\]
+At \(i=0\) the prefix is empty. Under \(i<n\), the write rule changes
+exactly \(t[i]\); it leaves the already cleared prefix alone. Incrementing
+\(i\) extends the prefix by one and decreases \(n-i\).
+At exit \(i=n\), every position is zero. The output length remains \(n\),
+as required by the caller's receipt. The proof combines an inductive
+functional property with a storage resource; neither substitutes for
+the other.
+
+Fresh spans and single-span \code{ref struct} wrappers extend this
+protocol. The current artifact supports the \code{stackalloc},
+\code{Clear}, and wrapper forms used by the actual \code{BitHelper}
+in Section~\ref{sec:sortedset}. Fresh stack storage initially has
+arbitrary contents in the model; initialization must be established.
+Its target allocation abstracts away physical stack layout and stack
+exhaustion. These are deliberate modeling boundaries.
+
+\subsection{Structs: copying a value is not copying ownership}
+
+Compare Counter with this excerpt from
+\mainref{test/point_struct/PointStruct.cs}{L5-L35}{PointStruct}:
+\begin{lstlisting}
+public struct Point { public int X; public int Y; }
+
+[Requires("-1000 <= p.X && p.X <= 1000 && " +
+          "-1000 <= p.Y && p.Y <= 1000")]
+[Requires("-1000 <= dx && dx <= 1000")]
+[Ensures("Result.X == p.X + dx && Result.Y == p.Y")]
+public static Point ShiftX(Point p, int dx) {
+    Point q = p;
+    q.X = p.X + dx;
+    return q;
+}
+\end{lstlisting}
+The type translation is a value record:
+\[
+\tr{\mathsf{Point}}=\{X:\mathsf{Int32};Y:\mathsf{Int32}\}.
+\]
+\textbf{Here}, \code{q = p} copies that value.
+Updating \(q.X\) produces \(q'=\{p\ \mathsf{with}\ X=p.X+dx\}\);
+it does not modify \(p\). If the emitter uses a mutable local cell for
+\code{q}, that cell is local storage, not a heap object shared with
+the caller. Passing a struct by \code{ref} instead requires ownership
+of the caller's cell and returns its updated record.
+
+A struct refinement restricts all its values. For
+\code{[Refine("Lo <= Hi")] struct Interval}, the target type is
+\(\{r:\mathsf{IntervalRaw}\mid\nu(r.Lo)\le\nu(r.Hi)\}\).
+In the corpus's \code{Widen}, assigning a new upper endpoint therefore
+requires proof that the order still holds; a precondition
+\code{hi >= iv.Hi} supplies it. The refinement alone does not justify
+subtracting the endpoints without overflow, so \code{Width} has
+additional machine bounds.
+
+This simple stage covers ordinary value fields. Pointer-bearing structs
+do not acquire pointee ownership merely by being copied. Borrowing
+enumerators and span wrappers use explicit later protocols.
+These are restrictions of the supported representation, not claims
+that \cs\ itself forbids reference fields or interior byrefs.
+
+\subsection{Exceptions: a contract has two exits}
+
+The corpus's
+\mainref{test/throw_catch/Throwing.cs}{L8-L38}{exception example}
+introduces an immutable payload and a guard:
+\begin{lstlisting}
+public abstract class AppError : Exception {
+    public int Code { get; }
+    protected AppError(int code) { Code = code; }
+}
+public sealed class RangeError : AppError {
+    public int Index { get; }
+    public RangeError(int code, int index) : base(code) {
+        Index = index;
+    }
+}
+
+[Ensures("Result == x && x >= 0")]
+[Throws(typeof(RangeError),
+        "x < 0 && Thrown.Code == 1 && Thrown.Index == 0")]
+public static int NonNegative(int x) {
+    if (x < 0) { throw new RangeError(1, 0); }
+    return x;
+}
+\end{lstlisting}
+Add \(\mathsf{throw}\ e\), \(\mathsf{try}\ s\
+\mathsf{catch}\ (E\ x)\ s'\), and an exceptional postcondition \(X\)
+to the core. A method now has normal contract \(Q\) and exceptional
+contract \(X(ex)\). The payload translation makes an \fst\ exception
+constructor containing both inherited and local fields, and class
+tests become discriminators:
+\[
+\tr{\mathsf{throw}\ e}=
+  \mathsf{let}\ ex=\tr e;\ \mathsf{raise}\ ex,\qquad
+\tr{\mathsf{Throws}(E,\phi)}
+  =\mathsf{raises}\ (\lambda ex.\ R_{ex}\sep
+               \pure{\mathsf{is}_E(ex)\land\tr\phi}).
+\tag{Throw}
+\]
+The actual clause retains the entry-precondition guard and existential
+post-state witnesses, as for a normal method contract. Multiple
+\code{Throws} clauses form alternatives. \(R_{ex}\) returns the
+parameter resources specified by the exceptional interface, not resources
+for a nonexistent normal return value.
+
+\textbf{In \code{NonNegative}}, the negative branch constructs
+\(\mathsf{Exn}_{RangeError}\{Code=1;Index=0\}\) and proves \(x<0\).
+The other branch returns \(x\) and knows \(x\ge0\).
+The proof explains both outcomes rather than excluding negative inputs
+with a precondition. An absent \code{Throws} clause requires proving
+that no modeled exception escapes.
+
+\paragraph{Catching is a resource join.}
+The corpus also checks an array and classifies either a range error or
+a length-limit error. Its handler is:
+\begin{lstlisting}
+int result = 0;
+try {
+    Pal.Invariant(result >= 0 - 2);
+    result = CheckAll(a);
+}
+catch (AppError e) {
+    if (e.Code == 25) { result = 0 - 2; }
+    else { result = 0 - 1; }
+}
+return result;
+\end{lstlisting}
+The \code{try} translation carries live resources and an explicitly
+stated invariant across normal and exceptional exits. Handler clauses
+are tested in source order; a base-class discriminator recognizes its
+subclasses, and pure \code{when} filters are guarded by that test.
+
+\textbf{Here}, the join invariant is \(result\ge-2\).
+It holds initially, after the nonnegative normal result, and after both
+handler assignments. The handler knows the caught class and the
+\code{try} invariant. The current translation does not automatically
+transport every callee-specific \code{Throws} predicate into the
+handler. Testing \code{e.Code}, rather than assuming a particular
+payload, is therefore essential. A plain \code{throw;} re-raises the
+current exception and must satisfy the enclosing exceptional contract.
+
+The supported payloads are restricted immutable value data, not arbitrary
+exception object graphs. \code{finally} and certain control transfers
+across \code{try} are rejected; a \code{return} can instead be placed
+after the \code{try}, as above. Selected library throw helpers have
+bindings, but this does not model all null, bounds, allocation, SQL, or
+asynchronous failures. An exceptional postcondition returns resources;
+it does not implicitly promise transaction rollback.
+
+\subsection{Extending ownership without extending the language}
+
+Some data structures need more control than automatic nested ownership.
+A \code{[Plain]} node exposes a reference whose accesses are justified by
+explicit spatial contracts. A user can define a recursive tree predicate
+in Pulse and bind it with \code{SpecOp}, using the same contract assembly
+as the counter. A lemma that mentions \code{SlProp} becomes a checked
+ghost state transformation, not just a pure arithmetic fact.
+
+The artifact also has a region library that owns a collection of boxed
+cells as one resource, with shape described separately. These are
+alternative ownership organizations, not competing source languages.
+The current SortedSet case uses ordinary inductive predicates, read
+trades, and retained resources in user libraries. Section~\ref{sec:sortedset}
+shows why this matters: even a subtle object graph need not become a
+special-purpose compiler feature.

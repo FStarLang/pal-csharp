@@ -1,0 +1,204 @@
+\documentclass[11pt,letterpaper]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,mathtools}
+\usepackage{stmaryrd}
+\usepackage{mathpartir}
+\usepackage{booktabs,tabularx,longtable,array}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{etoolbox}
+\usepackage{enumitem}
+\PassOptionsToPackage{obeyspaces}{url}
+\usepackage{hyperref}
+\usepackage{xurl}
+\usepackage{bookmark}
+\hypersetup{
+  colorlinks=true,linkcolor=blue!45!black,urlcolor=blue!45!black,
+  citecolor=blue!45!black,
+  pdftitle={PAL-C\#: Mapping Annotated C\# to Pulse},
+  pdfsubject={Example-led verification, translation design, and case studies}
+}
+\urlstyle{tt}
+\setlist{nosep,leftmargin=*}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\renewcommand{\tabularxcolumn}[1]{>{\raggedright\arraybackslash}p{#1}}
+\setlength{\emergencystretch}{2em}
+\definecolor{codeKeyword}{HTML}{174A8B}
+\definecolor{codeSpec}{HTML}{703080}
+\definecolor{codeType}{HTML}{126568}
+\definecolor{codeString}{HTML}{943A28}
+\definecolor{codeComment}{HTML}{526452}
+\lstdefinelanguage{CSharp}{
+  sensitive=true,
+  morekeywords={abstract,as,base,bool,break,byte,case,catch,char,class,
+    const,continue,decimal,default,delegate,do,double,else,enum,event,
+    explicit,extern,false,finally,fixed,float,for,foreach,get,if,implicit,
+    in,int,interface,internal,is,lock,long,namespace,new,null,object,
+    operator,out,override,params,partial,private,protected,public,
+    readonly,record,ref,return,sbyte,sealed,set,short,sizeof,stackalloc,
+    static,string,struct,switch,this,throw,true,try,typeof,uint,ulong,
+    unchecked,unsafe,ushort,using,var,virtual,void,volatile,while,yield,
+    async,await},
+  morekeywords=[2]{Requires,Ensures,Preserves,Throws,Invariant,Model,
+    Refine,Spec,SpecType,SpecOp,SpecCtor,Lemma,PulseBody,Implements,
+    Conditional,Frac,Consumes,Plain,Wrapping,GhostArg,Decreases,
+    Assert,Capture,UpdateGhost,Restore,Share,Gather,Old,Contents,
+    Forall,Implies},
+  morekeywords=[3]{SpecInt,Ghost,Seq,SlProp,Perm,Span,ReadOnlySpan},
+  morecomment=[l]{//},
+  morecomment=[s]{/*}{*/},
+  morestring=[b]",
+  morestring=[b]'
+}
+\lstdefinelanguage{FStar}{
+  sensitive=true,alsoletter={_'},
+  morekeywords={module,open,include,let,rec,in,fun,function,match,with,
+    if,then,else,type,noeq,unopteq,val,of,and,as,when,private,unfold,
+    inline_for_extraction,exception,true,false},
+  morekeywords=[2]{requires,ensures,decreases,assert,assume,admit,
+    forall,exists,pure,emp,erased,reveal,hide},
+  morekeywords=[3]{Type,Type0,Type1,Tot,GTot,Lemma,unit,bool,int,nat,
+    option,slprop,perm},
+  morecomment=[l]{//},
+  morecomment=[n]{(*}{*)},
+  morestring=[b]"
+}
+\lstdefinelanguage{Pulse}[]{FStar}{
+  morekeywords={fn,ghost,atomic,mut,while,parallel,try,catch,raise},
+  morekeywords=[2]{preserves,returns,raises,fold,rewrite,each,show,
+    invariant,with_invariant}
+}
+\lstset{
+  language=CSharp,
+  basicstyle=\small\ttfamily,columns=fullflexible,keepspaces=true,
+  keywordstyle=\color{codeKeyword}\bfseries,
+  keywordstyle=[2]\color{codeSpec}\bfseries,
+  keywordstyle=[3]\color{codeType},
+  stringstyle=\color{codeString},
+  commentstyle=\color{codeComment}\itshape,
+  breaklines=true,showstringspaces=false,upquote=true,
+  frame=single,rulecolor=\color{black!20},framesep=5pt,
+  aboveskip=9pt,belowskip=9pt,
+  literate={~}{{\textasciitilde}}1
+}
+\BeforeBeginEnvironment{lstlisting}{\par\noindent\begin{minipage}{\linewidth}}
+\AfterEndEnvironment{lstlisting}{\end{minipage}\par}
+\newcommand{\pal}{PAL-C\#}
+\newcommand{\cs}{C\#}
+\newcommand{\fst}{F\textsuperscript{*}}
+\newcommand{\code}[1]{\nolinkurl{#1}}
+\newcommand{\tr}[1]{\llbracket #1\rrbracket}
+\newcommand{\emp}{\mathsf{emp}}
+\newcommand{\pure}[1]{\mathsf{pure}(#1)}
+\newcommand{\sep}{\mathbin{*}}
+\newcommand{\bigast}{\mathop{\textstyle *}\displaylimits}
+\newcommand{\inv}{\mathsf{Inv}}
+\newcommand{\own}{\mathsf{Own}}
+\newcommand{\stt}{\mathsf{stt}}
+\newcommand{\old}{\mathsf{old}}
+\newcommand{\dom}{\mathsf{dom}}
+\newcommand{\len}[1]{|#1|}
+\newcommand{\hoare}[3]{\{#1\}\;#2\;\{#3\}}
+\newcommand{\mainrev}{30e347fb12495fcf0bb84fcd2784d8dcfd5e4ee4}
+\newcommand{\apprev}{68787f0d828dea85434e6ff75eab0c19f3fa17dc}
+\newcommand{\studyrev}{9d10c26e07f5abc9b0bf2d86bf0f2c08d8c77a8a}
+\newcommand{\mainref}[3]{%
+  \href{https://github.com/FStarLang/pal-csharp/blob/\mainrev/#1\##2}{\code{#3}}}
+\newcommand{\studyref}[3]{%
+  \href{https://github.com/FStarLang/pal-csharp/blob/\studyrev/#1\##2}{\code{#3}}}
+\newcommand{\appref}[3]{%
+  \href{https://github.com/FStarLang/pal-csharp/blob/\apprev/#1\##2}{\code{#3}}}
+\newcommand{\impl}[1]{\par\smallskip\noindent\textit{Sources.} #1\par}
+\newcommand{\paperstatus}{%
+  \noindent\textbf{Artifact scope.}
+  The tool and collection design follow PR~\#12 at \code{30e347f},
+  including ordinary inductive ownership and conditional ghost updates.
+  The pet store is a separate development at \code{68787f0};
+  the original counting experiments are pinned at \code{9d10c26}.
+  Appendix~\ref{app:evidence} distinguishes these sources and their evidence.
+}
+
+\title{\pal: Verifying \cs\ with Concurrent Separation Logic\\
+  \large From Objects and Contracts to Collections and Web Applications}
+\author{}
+\date{Technical report draft --- November 16, 2026}
+
+\begin{document}
+\maketitle
+\begin{abstract}
+\pal\ is a verification framework for \cs, grounded in Pulse's concurrent
+separation logic and extensible with theories and proof libraries written
+in \fst/Pulse. Programmers retain executable \cs\ implementations and add
+contracts, logical models, and erasable proof steps. We explain the design
+through examples: a counter introduces model-indexed object ownership;
+a shape hierarchy explains behavioral subtyping and virtual dispatch;
+arrays, spans, structs, and exceptions extend the same method.
+A small featherweight language makes each translation explicit alongside
+the source program that motivates it. Further examples show how users
+prove functional properties and introduce their own logical abstractions
+without changing the compiler. Two case studies test the design at a
+larger scale: .NET collections, including the discovery and repair of two
+SortedSet counting defects, and a concurrent ASP.NET-style pet store
+whose business operations preserve inventory conservation.
+The argument for trust combines visible translations, checked libraries,
+adversarial tests, and explicit external assumptions; it does not rest
+on a claimed whole-compiler soundness theorem.
+\end{abstract}
+\input{introduction}
+\input{core}
+\input{extensions}
+\input{examples}
+\input{sortedset}
+\input{petstore}
+\input{application}
+\label{main-end}
+
+\clearpage
+\begin{thebibliography}{9}
+\bibitem{fj}
+Atsushi Igarashi, Benjamin C. Pierce, and Philip Wadler.
+\emph{Featherweight Java: A Minimal Core Calculus for Java and GJ}.
+ACM Transactions on Programming Languages and Systems 23(3), 396--450, 2001.
+\href{https://doi.org/10.1145/503502.503505}{doi:10.1145/503502.503505}.
+
+\bibitem{pulse}
+The \fst\ project.
+\emph{Pulse: Proof-oriented Programming in Concurrent Separation Logic}.
+Proof-Oriented Programming in \fst, online tutorial.
+\url{https://fstar-lang.org/tutorial/book/pulse/pulse.html}.
+Accessed November 12, 2026.
+
+\bibitem{csharp}
+Microsoft.
+\emph{\cs\ language specification}.
+\url{https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/language-specification/}.
+The source-language reference; this report specifies a deliberately smaller
+verification fragment, not a replacement specification of \cs.
+
+\bibitem{artifact}
+The \pal\ repository.
+\url{https://github.com/FStarLang/pal-csharp}.
+Source revisions are fixed in Appendix~\ref{app:evidence}.
+
+\bibitem{runtimeissue}
+dotnet/runtime\#102118.
+\emph{SortedSet set-comparison defect}, issue discussion.
+\url{https://github.com/dotnet/runtime/issues/102118}.
+
+\bibitem{runtimepr}
+dotnet/runtime\#133116.
+\emph{Proposed SortedSet counting repair}, pull request.
+\url{https://github.com/dotnet/runtime/pull/133116}.
+The analyzed upstream head is \code{254919ae80}, not an assertion about
+the pull request's current state.
+\end{thebibliography}
+
+\clearpage
+\appendix
+\input{architecture}
+\input{assurance}
+\input{appendices}
+\end{document}

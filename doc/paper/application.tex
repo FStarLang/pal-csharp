@@ -1,0 +1,443 @@
+\section{Building an end-to-end verified application}
+\label{sec:application}
+
+An application needs more than a theorem about \code{PlaceOrder}.
+It needs pages through which customers shop, request handlers that
+invoke the right operation, persistent tables, and transactions that
+isolate concurrent changes. The pet store brings these pieces together
+in a runnable ASP.NET Core application. This section first follows
+those engineering connections, then states exactly which guarantees
+the preceding proofs support.
+
+``End-to-end'' describes the application artifact and the path from a
+request to a database update. It does not mean that Razor, ASP.NET,
+SQLite, and every line of glue code have been verified. The design
+instead puts a checked business core behind explicit logical interfaces,
+with a concrete, reviewable boundary to the unverified platform.
+
+\subsection{What the application does}
+
+The user-facing application is a small pet shop with four Razor Pages:
+the shop lists products and lets a customer add quantities to a cart;
+the cart displays and changes those quantities and offers checkout;
+the orders page displays accepted orders; and a staff page records
+deliveries and displays an inventory audit. Checkout is a demonstration,
+not a payment processor: acceptance records the cart's items as an
+order and removes those quantities from available stock.
+
+The pages and a small JSON API use the same business operations:
+\begin{center}
+\begin{tabularx}{\linewidth}{@{}L{0.20\linewidth}L{0.27\linewidth}X@{}}
+\toprule
+User action & Core operation & Intended state change\\
+\midrule
+Add to cart & \code{Ops.AddToCart} &
+Increase one cart quantity within the supported bound.\\
+Edit cart & \code{Ops.SetCartQty} &
+Replace one cart quantity; zero removes the item.\\
+Checkout & \code{Ops.PlaceOrder} &
+Accept the entire fillable cart or leave the database unchanged.\\
+Record delivery & \code{Ops.Restock} &
+Increase available and ever-received quantities together.\\
+Browse and audit & \code{Catalog} queries &
+Read products, carts, orders, or conservation totals; no business update.\\
+\bottomrule
+\end{tabularx}
+\end{center}
+Invalid product identifiers, quantities, or overflow cases are handled
+inside the relevant operation by returning an unchanged-state receipt.
+This is not delegated solely to HTML form validation. Cart quantities
+are bounded by 99; adding to a cart is not a stock reservation.
+Whether the whole cart can be filled is checked again inside the
+checkout transaction.
+
+The browser's customer identifier is a positive integer kept in a cookie;
+the JSON API takes an integer in its route. These are demo identity
+mechanisms, not a verified authentication or authorization system.
+The proof treats the customer identifier as an input, not as evidence
+that the request is entitled to act for that customer.
+
+\impl{
+\appref{demo/petstore/Web/Pages/Cart.cshtml.cs}{L8-L31}{cart page handlers},
+\appref{demo/petstore/Web/Pages/Staff.cshtml.cs}{L8-L24}{staff page handlers},
+\appref{demo/petstore/Web/Customer.cs}{L5-L24}{customer identifiers}, and
+\appref{demo/petstore/Verified/Ops.cs}{L13-L86}{cart and restock contracts}.}
+
+\subsection{Assembling the host and the two execution paths}
+
+At startup, the host constructs a SQLite connection string, initializes
+the catalog, and registers shared services. The key wiring is ordinary
+ASP.NET dependency injection:
+\begin{lstlisting}
+var backend = new SqliteBackend(connectionString);
+builder.Services.AddSingleton(catalog);
+builder.Services.AddSingleton(backend);
+builder.Services.AddSingleton(new Ops(new Store(backend)));
+builder.Services.AddRazorPages();
+\end{lstlisting}
+One \code{Store} and one \code{Ops} instance serve the process.
+The store contains the backend reference; an operation opens a distinct
+transaction for its invocation. A singleton service does not itself
+serialize requests. The backend's database transaction supplies the
+runtime exclusion corresponding to the logical lock.
+
+The web project compiles the same \code{Verified/Db.cs},
+\code{Verified/Ops.cs}, and \code{Verified/StoreBackend.cs} files as
+ordinary \cs, without selecting a separate executable implementation
+of the business algorithms. Its paths are:
+\begin{center}
+\begin{tabularx}{\linewidth}{@{}L{0.19\linewidth}X@{}}
+\toprule
+Runtime & Razor/JSON handler \(\to\) \code{Ops.cs} \(\to\)
+\code{Sql} binders \(\to\) \code{StoreBackend} \(\to\)
+\code{SqliteBackend} \(\to\) SQLite.\\
+Verification & \code{Ops.cs} translated to Pulse \(\to\)
+contracts of the \code{Sql} binders \(\to\)
+\code{PetStoreDb.fst} \(\to\) \code{PetStoreModel.fst} and Pulse's
+resource logic.\\
+\bottomrule
+\end{tabularx}
+\end{center}
+\code{StoreBackend} is an abstract runtime interface, not a verified
+database driver. \code{Db.cs} is the point where its executable calls
+are given logical meanings. The \fst/Pulse model is checked during
+verification; it is not substituted for SQLite when the web app runs.
+
+\impl{
+\appref{demo/petstore/Web/Program.cs}{L5-L37}{host construction},
+\appref{demo/petstore/Web/PetStore.Web.csproj}{L10-L17}{shared source files},
+and
+\appref{demo/petstore/Verified/StoreBackend.cs}{L9-L25}{runtime backend interface}.}
+
+\subsection{Relating SQL tables to the mathematical state}
+
+The SQLite schema has four tables. Their abstraction to the state \(d\)
+from Section~\ref{sec:petstore} is:
+\begin{center}
+\begin{tabularx}{\linewidth}{@{}L{0.22\linewidth}XX@{}}
+\toprule
+Table & Runtime contents & Logical interpretation\\
+\midrule
+\code{products} &
+Identifier, name, description, price, stock, received count. &
+Catalog \(1,\ldots,n\), \(\mathit{stock}(p)\), and
+\(\mathit{received}(p)\).\\
+\code{cart_items} &
+Customer/product key and quantity. &
+\(\mathit{cart}(c,p)\); an absent row denotes zero.\\
+\code{orders} &
+Order identifier, customer, timestamp. &
+Accepted orders in identifier order.\\
+\code{order_items} &
+Order/product key, quantity, price at purchase. &
+The product quantities in each accepted order.\\
+\bottomrule
+\end{tabularx}
+\end{center}
+Names, descriptions, prices, and timestamps support the application,
+but are not part of the inventory-conservation theorem.
+The theorem counts quantities; it does not establish monetary totals,
+payment correctness, or delivery of particular physical animals.
+
+The catalog's identifiers must be contiguous, because the verified
+loops use the range \(1,\ldots,n\) and the backend obtains \(n\) with
+\code{SELECT COUNT(*)}. On a fresh database, initialization seeds
+products with those identifiers and sets each \code{received} value
+equal to its initial \code{stock}; carts and orders are empty.
+This supplies the intended concrete counterpart of an initial model
+invariant. Initialization itself is not verified, and opening an
+arbitrary preexisting database is not a proof that it satisfies that
+invariant.
+
+The backend implements scalar reads with parameterized SQL. For example,
+the stock query is:
+\begin{lstlisting}[language=SQL]
+SELECT COALESCE(
+    (SELECT stock FROM products WHERE id = $p), 0)
+\end{lstlisting}
+The logical reader returns \(\mathit{stock}_d(p)\) while preserving
+the transaction resource. The zero-default behavior is therefore part
+of the intended correspondence, not an incidental convenience of the
+SQL helper. Similarly, \code{NextOrderId} queries
+\code{COALESCE(MAX(id), 0) + 1}; its agreement with the model's
+\(\mathit{nextOid}=|\mathit{orders}|+1\) relies on the order-identifier
+invariant and the absence of unmodeled deletion or insertion.
+
+\impl{
+\appref{demo/petstore/Web/Data/Schema.sql}{L1-L33}{schema},
+\appref{demo/petstore/Web/Data/Catalog.cs}{L104-L152}{initialization},
+and
+\appref{demo/petstore/Web/Data/SqliteBackend.cs}{L88-L118}{reads and elementary updates}.}
+
+\subsection{Following one checkout from HTTP to commit}
+
+The JSON endpoint shows the essential request handler without page
+rendering:
+\begin{lstlisting}
+api.MapPost("/customers/{c:int}/checkout", (int c, Ops ops) =>
+{
+    var r = ops.PlaceOrder(c);
+    return Results.Ok(new {
+        accepted = r.OrderId != 0,
+        orderId = r.OrderId
+    });
+});
+\end{lstlisting}
+The Razor cart handler calls the same operation. It redirects to the
+orders page on a nonzero identifier, and otherwise displays a rejection
+message. Neither handler duplicates the stock-checking algorithm.
+
+\code{PlaceOrder} first calls \code{Sql.Begin}. At runtime this opens
+a connection and invokes \code{BeginTransaction(deferred: false)}, the
+provider's immediate transaction mode. Every subsequent read and write
+uses that connection and transaction. The first loop reads the cart and
+stock without modifying them. If the cart is empty, stock is insufficient,
+or order identifiers are exhausted, the operation explicitly rolls back
+and returns identifier zero.
+
+On the successful path, the second loop writes the reduced stock,
+\code{InsertOrder} records the cart, \code{ClearCart} removes its rows,
+and \code{CommitOrder} commits before constructing a receipt with the
+chosen identifier. Thus the returned success flag is downstream of
+commit, not a promise to perform the update later.
+
+Order insertion is especially worth spelling out. The runtime backend
+executes \emph{two} statements inside the existing transaction:
+\begin{lstlisting}[language=SQL]
+INSERT INTO orders (id, customer, placed_at)
+VALUES ($o, $c, $t);
+
+INSERT INTO order_items (order_id, product, qty, price_cents)
+SELECT $o, ci.product, ci.qty, p.price_cents
+FROM cart_items ci JOIN products p ON p.id = ci.product
+WHERE ci.customer = $c AND ci.qty > 0;
+\end{lstlisting}
+The binder also obtains the next identifier from the backend.
+Its logical contract abstracts the complete order insertion, not one
+SQL statement per binder. The update, insertion, and cart clearing need
+not preserve conservation separately; transaction isolation prevents
+their intermediate states from becoming another business operation's
+starting state.
+
+\impl{
+\appref{demo/petstore/Web/Program.cs}{L39-L59}{JSON routes},
+\appref{demo/petstore/Web/Pages/Cart.cshtml.cs}{L20-L30}{browser checkout},
+\appref{demo/petstore/Web/Data/SqliteBackend.cs}{L33-L53}{transaction lifecycle},
+\appref{demo/petstore/Web/Data/SqliteBackend.cs}{L124-L132}{order insertion}, and
+\appref{demo/petstore/Verified/Db.cs}{L304-L310}{insertion binder}.}
+
+\subsection{Giving the runtime operations checked logical interfaces}
+
+The bridge is the \code{Implements} annotation. Here is the actual
+transaction-start binder:
+\begin{lstlisting}
+[Implements("PetStoreDb.begin_tx $(s)")]
+[Preserves("Db.Live(s)")]
+[Ensures("Db.Open(s, Result, Result.Start)")]
+[Ensures("Model.Inv(Result.Start)")]
+public static Tx Begin(Store s) =>
+    new Tx(s.Backend.BeginImmediate());
+\end{lstlisting}
+It has two readings. The stock \cs\ compiler retains the executable
+body, which opens a real backend transaction. The translator replaces
+that body with a call to the named Pulse function, and checks the
+declared binder contract against it. The start of that function is:
+\begin{lstlisting}[language=Pulse]
+fn begin_tx (s:store)
+  preserves live s
+  returns t:tx
+  ensures open_tx s t t.start ** pure (inv t.start)
+\end{lstlisting}
+Its checked body acquires the model's lock, obtains the current state,
+and packages the transaction resource described in
+Section~\ref{sec:petstore}. The invariant fact promised by \code{Begin}
+must actually follow from this interface. \code{Implements} is not
+permission to declare an unrelated postcondition.
+
+The data types cross the same boundary. \code{Store}, \code{Tx}, and
+\code{Receipt} are \code{SpecType} faces for the corresponding Pulse
+types. At runtime, a \code{Tx} carries an opaque backend handle and a
+\code{Receipt} carries an integer order identifier. In verification,
+\code{Tx.Start} and \code{Receipt.Before}/\code{After} name model
+states. Those ghost observations are not runtime database copies, nor
+is a receipt a serialized or signed proof certificate.
+\code{Receipt.OrderId} has both a runtime getter and a logical binding;
+their agreement is part of the correspondence obligation.
+
+Writes have equally explicit interfaces. The stock update declares:
+\begin{lstlisting}
+[Implements("PetStoreDb.write_stock $(s) $(t) $(p) $(v)")]
+[Requires("Db.Open(s, t, cur)")]
+[Requires("0 <= v")]
+[Ensures("Db.Open(s, t, DbState.SetStock(cur, p, v))")]
+public static void SetStock(
+    Store s, Tx t, int p, int v, Ghost<DbState> cur = default) =>
+    s.Backend.SetStock(t.Handle, p, v);
+\end{lstlisting}
+The current model \code{cur} is an inferred erased argument.
+The postcondition identifies the new state, including what did not
+change. The backend realizes the intended update with
+\code{UPDATE products SET stock = $v WHERE id = $p}.
+The proof of \code{PlaceOrder} uses this exact state transformer
+to maintain its prefix-update invariant.
+
+What is checked here is \emph{logical interface compatibility}.
+Neither the \cs\ backend body nor the SQL engine is verified by
+\code{Implements}. A PALCS0904 diagnostic explicitly marks this boundary.
+It is stronger than freely assuming a binder contract because the
+Pulse model must justify it; it is weaker than proving that the SQL
+implements the model.
+
+\impl{
+\appref{demo/petstore/Verified/Db.cs}{L112-L142}{runtime and logical handles},
+\appref{demo/petstore/Verified/Db.cs}{L176-L181}{Begin},
+\appref{demo/petstore/Verified/Db.cs}{L273-L279}{SetStock},
+\appref{demo/petstore/Verified/PetStoreDb.fst}{L124-L162}{model operations},
+and
+\appref{src/Pal.Compiler/Frontend/FrontendPass.cs}{L2728-L2768}{Implements translation}.}
+
+\subsection{Concurrency and failure at the platform boundary}
+
+In the logical model, the lock protects the current database and the
+authoritative history; the shareable \code{Live(s)} resource lets
+multiple clients invoke operations. In the application, SQLite's
+immediate transactions serialize the modifying operations.
+The correspondence assumption is that each successful transaction
+has the exclusive interval modeled by acquisition and release.
+The Pulse lock is not an extra mutex inserted into the running ASP.NET
+program.
+
+Consider two customers requesting the last unit of one product.
+The first transaction reads stock one, places its order, and commits
+stock zero. The next transaction's availability check sees that
+published state, so it cannot also accept an order for the missing
+unit. The proof from Section~\ref{sec:petstore} covers either serialization
+order. An earlier page display showing stock one grants no reservation
+and is not used as the checkout's authoritative input.
+
+Failures in the host require a different discussion from a modeled
+rejection. A logical rejection is a normal return with identifier zero
+and an unchanged-state contract. A provider exception or interrupted
+request may instead escape without returning a receipt.
+The actual host registers cleanup middleware:
+\begin{lstlisting}
+app.Use(async (http, next) =>
+{
+    try { await next(http); }
+    finally { backend.AbortCurrent(); }
+});
+\end{lstlisting}
+The backend uses an \code{AsyncLocal} slot to remember a transaction
+left open by the logical request; cleanup attempts rollback and disposes
+the connection. This is unverified platform glue. Its use of
+\code{async}/\code{await} and \code{finally} does not mean the translator
+supports those constructs: this middleware is outside the translated
+business core.
+
+The lock-acquisition primitive in the model is explicitly assumed to
+terminate. Proving that a critical-section body terminates cannot prove
+scheduler fairness, absence of starvation, or the success of SQLite
+calls. The running host has a busy timeout and can fail rather than
+return normally. Accordingly, the application result is partial
+correctness for returning operations under the stated correspondence
+assumptions, not a guarantee that every HTTP request succeeds or
+terminates with a receipt. Crash recovery and exception cleanup are
+not consequences of the normal checkout postcondition.
+
+\impl{
+\appref{demo/petstore/Web/Program.cs}{L7-L32}{timeout and request cleanup},
+\appref{demo/petstore/Web/Data/SqliteBackend.cs}{L16-L64}{transaction tracking},
+and
+\appref{demo/petstore/Verified/PetStoreDb.fst}{L114-L127}{acquisition assumption}.}
+
+\subsection{What is proved about the assembled application, and how}
+
+The composition has three checked parts and one explicit external step.
+First, the pure theory proves that legal transitions preserve the
+business invariant. Its final no-overselling lemma is:
+\begin{lstlisting}[language=FStar]
+let no_oversell (d0 d1:db) (p:int)
+  : Lemma (requires inv d0 /\ evolves d0 d1)
+          (ensures 0 <= d1.stock p /\
+                   sold p d1.orders <= d1.received p)
+  = evolves_preserves_inv d0 d1;
+    assert (conserved_at d1 p)
+\end{lstlisting}
+Second, the concurrent Pulse model permits publication only through
+legal evolution and returns stable history snapshots. Third, the
+translated \cs\ operations establish those publication conditions.
+For checkout, the first loop decides fillability, the second realizes
+the exact stock subtraction, and insertion plus cart clearing establishes
+\code{OrderPlaced}. The binders' declared interfaces are checked against
+the model operations through \code{Implements}.
+
+The external step connects a concrete committed SQL state \(S\) to
+its abstract state \(\mathcal A(S)=d\). Assuming valid initialization,
+faithful bindings and handle interpretations, the stated isolation,
+and no writes outside the modeled operations after initialization,
+each returning business operation takes \(d\) to an allowed successor
+\(d'\). Invariant preservation then applies to any finite sequence of
+such committed transactions, irrespective of which concurrent request
+acquires the transaction first.
+
+The resulting guarantees are specific:
+\begin{itemize}
+\item An accepted checkout records exactly that transaction's cart
+      quantities, subtracts those quantities from stock, clears the
+      cart, and uses the next order identifier.
+\item A normally rejected checkout leaves the entire modeled database
+      unchanged, not merely nonnegative.
+\item Valid cart changes affect the named cart entry; valid restocks
+      increase stock and received quantities together. Invalid cases
+      take their specified unchanged-state paths.
+\item At published states, stock is nonnegative and
+      \(stock(p)+sold(p)=received(p)\), so sold quantities never exceed
+      quantities received.
+\end{itemize}
+These are not proofs of route binding, cookie identity, staff
+authorization, page rendering, price calculations, payment processing,
+external writers, or all failure paths. Read-only display queries are
+also outside the proof, and separate HTTP reads need not expose one
+unchanging snapshot. The application-level claim inherits both this
+boundary and the tool's source-to-Pulse correspondence obligations.
+
+\impl{
+\appref{demo/petstore/Verified/PetStoreModel.fst}{L250-L279}{preservation and no overselling},
+\appref{demo/petstore/Verified/Ops.cs}{L13-L174}{operation contracts and proofs},
+and
+\appref{demo/petstore/Verified/Db.cs}{L195-L232}{commit interfaces}.}
+
+\subsection{Checking the unverified boundary by execution}
+
+The staff page and \code{GET /api/audit} compute sold quantities from
+\code{order_items} and compare them with each product's stored stock
+and received values. The check tests the same conservation equation
+as the model against live tables; it does not invoke the theorem at
+runtime. A failed audit can expose a broken binding or an unmodeled
+database change.
+
+The stress script drives the JSON API with many customers filling
+carts and checking out while restocks run concurrently. It checks
+that each accepted order matches its customer's requested quantities,
+accepted carts are empty, rejected carts are unchanged, identifiers
+are contiguous, and the inventory audit succeeds. This tests a
+substantial path through ASP.NET, the actual \cs\ business code, the
+binders, and SQLite rather than a separately handwritten database
+simulation. It remains finite execution evidence, not a proof of the
+SQL abstraction. The commands and the distinction between recorded
+results and authoring-time checks are in Appendix~\ref{app:evidence}.
+
+\impl{
+\appref{demo/petstore/Web/Data/Catalog.cs}{L87-L101}{live audit},
+\appref{demo/petstore/Web/Program.cs}{L55-L59}{audit endpoint}, and
+\appref{demo/petstore/scripts/stress.py}{L26-L74}{concurrent execution checks}.}
+
+\paragraph{Perspective.}
+The recurring design is a typed logical interface over ordinary
+executable code: an indexed predicate for an object, a contract for a
+virtual method, a receipt for a borrowed span, and a transaction
+predicate for a shared service. User proofs connect local updates to
+abstract behavior; the application shows how those proofs can sit
+inside an ordinary web stack. Its value is not an unqualified
+``verified web app'' label, but a precise business guarantee together
+with an explicit account of what must hold at each unverified boundary.

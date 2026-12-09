@@ -1,0 +1,595 @@
+\section{The core design, following the program}
+\label{sec:core}
+
+We now explain how the counter is verified. The order is the order in
+which a reader needs the ideas: what its specifications mean, what is
+owned, how its field update is checked, and how a client uses the result.
+Only then do we add inheritance. A small imperative featherweight
+language, \(\mathsf{FC}^{\sharp}\), provides a common notation for these
+steps. Like Featherweight Java~\cite{fj}, it isolates nominal classes
+and dispatch; unlike its expression-only core, it includes mutation
+and logical contracts.
+
+This is an explanatory calculus, not another accepted input format and
+not a mechanized metatheory. A user writes the annotated \cs. For
+pedagogy, the Pulse displays below shorten generated names and omit
+imports, routine temporaries, and elaboration boilerplate.
+
+\subsection{From annotated \cs\ to a small language}
+
+The executable core has the following syntax:
+\[
+\begin{array}{rcl}
+\tau &::=& \mathsf{unit}\mid\mathsf{bool}\mid\mathsf{int32}\mid C\mid C?\\
+e &::=& x\mid v\mid e.f\mid e.m(\bar e)\mid
+  \mathsf{new}\ C(\bar e)\mid e\mathbin{\mathit{op}}e\mid(B)e\\
+s &::=& \mathsf{skip}\mid x:=e\mid e.f:=e
+  \mid\mathsf{let}\ x:\tau=e;\ s\mid s;s\mid\mathsf{return}\ e\\
+ &\mid& \mathsf{if}\ e\ \mathsf{then}\ s\ \mathsf{else}\ s\\
+ &\mid& \mathsf{while}\ e\ \mathsf{inv}\ J\
+       \mathsf{decreases}\ d\ \mathsf{do}\ s
+       \mid\mathsf{ghost}\ g .
+\end{array}
+\]
+A class table \(\mathcal C\) records fields, constructors, superclass
+edges, method contracts, and specification declarations. A model
+declaration consists of a type \(M_C\), a representation invariant
+\(\Psi_C\), an abstraction \(\alpha_C\), and a model refinement
+\(\Phi_C\). Specification functions are pure definitions over models.
+
+Nothing mysterious happens to the counter at this stage:
+\begin{center}
+\begin{tabularx}{\linewidth}{@{}lX@{}}
+\toprule
+\cs\ source & Core interpretation\\
+\midrule
+\code{private int count} & A field \(count:\mathsf{int32}\) of class
+\(Counter\).\\
+\code{Model => count} &
+\(M_C^0=\mathbb Z\), with \(\alpha_C(r)=\nu(r.count)\), where
+\(\nu\) projects a machine integer to its mathematical value.\\
+\code{Invariant("count >= 0")} & \(\Psi_C(r)\equiv\nu(r.count)\ge0\).\\
+\code{Refine("Result >= 0")} & \(\Phi_C(m)\equiv m\ge0\).\\
+\code{Value => Model} & The pure observation \(value_C(m)=m\).\\
+\code{count = count + 1} &
+\(\mathsf{this}.count:=\mathsf{this}.count+1\).\\
+\code{return count} & \(\mathsf{return}\ \mathsf{this}.count\).\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Source execution still uses an ordinary heap of tagged objects. Reference
+assignment copies an address; a field write changes the object at that
+address; a virtual call selects an implementation by the object's dynamic
+class. The proof discipline constrains access, not the existence of
+aliases. The core initially treats representation-free abstract bases
+and concrete leaves; later in this section we explain how open concrete
+classes enter this shape.
+
+\subsection{Reading a specification at the right state}
+\label{sec:specs}
+
+A specification environment \(\sigma\) maps program names to logical
+contents or models. Its entry-state counterpart is \(\sigma_0\).
+The three basic interpretations are
+\[
+\tr{o.\mathit{Value}}_\sigma=value_C(\sigma(o)),\qquad
+\tr{\old(e)}_{\sigma_0,\sigma}=\tr e_{\sigma_0},\qquad
+\tr{\mathsf{Result}}_{\sigma_0,\sigma}=v_{\mathrm{return}}.
+\tag{Spec}
+\]
+\textbf{In the counter.} At entry to \code{Increment}, let
+\(\sigma_0(\mathsf{this})=m\); after the call let
+\(\sigma(\mathsf{this})=m'\). Its two strings become
+\[
+P(m)\equiv m<2^{31}-1,\qquad Q(m,m')\equiv m'=m+1.
+\]
+For \code{Get}, the postcondition becomes \(\nu(v)=m\). The observation
+\code{Value} is not a hidden runtime call to \code{Get}, and \code{Old}
+is not a late read of the object: the entry model remains a logical
+binder even after the field changes.
+
+Machine integers in specifications are projected through \(\nu\);
+\code{SpecInt} already denotes a mathematical integer. Thus the
+postcondition's \(m+1\) cannot wrap, whereas implementing it with an
+\code{Int32} addition requires a bounds proof. This distinction does not
+license changing unrelated operators: signed machine division in a
+specification retains \cs's truncation toward zero, while mathematical
+integer operations use their selected \fst\ theory.
+
+\subsection{A reference, its model, and permission to use it}
+
+Pulse assertions describe resources as well as facts.
+\(\ell\mapsto_p r\) owns a fraction \(p\) of a cell containing \(r\);
+\(P\sep Q\) means that both resources are available separately;
+\(\pure\phi\) adds a logical fact. Full permission \(p=1\) permits
+writes. Compatible fractional permissions permit reads and can be
+recombined. \(\emp\) requires no resource.
+
+The class representation rule is
+\begin{align}
+\tr{C?}&=\mathsf{Box}\ R_C,\qquad
+M_C=\{m:M_C^0\mid\Phi_C(m)\},\label{eq:box}\\
+\inv_C(o,p,m)&\triangleq
+ \exists r,\bar\mu.\ o\mapsto_p r
+ \sep\mathop{\textstyle\bigast}_{f\in\mathsf{owned}(C)}
+             \own_f(r.f,p,\mu_f)\nonumber\\
+ &\qquad\sep \tr{\Psi_C^{\,sp}}(r,\bar\mu,p)
+ \sep\pure{\Psi_C^{\,pure}(r,\bar\mu)
+                 \land m=\alpha_C(r,\bar\mu)}.
+\label{eq:inv}
+\end{align}
+\(R_C\) is the raw field record. The product accounts for automatically
+owned child objects or arrays; \(\Psi_C^{sp}\) allows a user-supplied
+spatial invariant. When neither exists these conjuncts are \(\emp\).
+Non-null source references additionally carry the required refinement or
+ownership evidence; the raw box alias alone need not assert non-nullness.
+
+\textbf{In the counter.} There is no child resource and no explicit
+spatial clause. The entire instance is
+\[
+\begin{split}
+R_C&=\{count:\mathsf{Int32}\},\qquad M_C=\{m:\mathbb Z\mid m\ge0\},\\
+\inv_C(o,p,m)&=\exists r.\ o\mapsto_p r
+       \sep\pure{\nu(r.count)\ge0\land m=\nu(r.count)} .
+\end{split}
+\]
+The invariant relates a particular object to a particular abstract value.
+An unindexed predicate \(\inv_C(o)\) could express well-formedness, but
+would hide the information needed to relate the old and new counter.
+
+Why state nonnegativity twice? The representation invariant must be
+proved when packaging the fields. The model refinement is available
+to clients while that package is closed. This is why the corpus's
+\code{CounterClient.ValueIsNonNegative} can have an empty body and still
+establish \code{c.Value >= 0}: its model is already a refined value.
+It does not inspect the private field.
+
+\subsection{What a translation judgment promises}
+
+We write
+\[
+\mathcal C;\Gamma;\sigma_0\vdash
+ \langle P,\sigma\rangle\,s
+ \leadsto t\,\langle Q,\sigma'\rangle .
+\tag{T}
+\]
+Here \(\Gamma\) records source types and whether a name is an immutable
+value, a mutable local cell, or an object reference; \(t\) is emitted
+Pulse; \(P,Q\) are its resource assertions. The judgment exposes a
+translation and proof obligations. It is not a claim that the translator
+can infer arbitrary invariants or that every translated program verifies.
+
+\textbf{In the counter.} Suppressing unchanged environments, the goal is
+\[
+\begin{aligned}
+&\langle\inv_C(o,1,m)\sep\pure{m<2^{31}-1}\rangle\
+ o.count:=o.count+1\\
+&\qquad\leadsto t_{\mathrm{inc}}\
+ \langle\exists m'.\inv_C(o,1,m')\sep\pure{m'=m+1}\rangle.
+\end{aligned}
+\]
+The rest of the derivation explains precisely where each part of this
+goal is established.
+
+\paragraph{Method contracts.}
+For an ordinary mutating receiver, the contract rule takes entry models
+as erased parameters and changed models as existential results:
+\[
+\begin{split}
+\mathsf{requires}\quad&
+ \inv_C(o,1,m)\sep\pure{P(m,\bar x)},\\
+\mathsf{ensures}\quad&
+ \exists m'.\inv_C(o,1,m')
+ \sep\pure{P(m,\bar x)\Rightarrow Q(m,\bar x,m',v)}.
+\end{split}
+\tag{Contract}
+\label{eq:contract}
+\]
+Other arguments contribute their own ownership and explicitly written
+spatial clauses. A read-only receiver preserves its model and quantifies
+over a permission instead.
+
+\textbf{In the counter.} The schematic Pulse interface is
+\begin{lstlisting}[language=Pulse]
+fn increment (o: counter) (#m: erased counter_model)
+  requires counter_inv o m ** pure (reveal m < 2147483647)
+  ensures exists* m'. counter_inv o m' **
+    pure (reveal m < 2147483647 ==> m' == reveal m + 1)
+\end{lstlisting}
+The omitted permission argument defaults to full ownership; \code{reveal}
+uses an erased witness in a logical expression.
+The implication is elaboration machinery, not a license to return any
+value: a legal caller has established its antecedent. Pulse elaborates
+\code{ensures} without importing \code{requires}; retaining the pure
+entry condition in the postcondition keeps dependent specifications
+well-formed. Resource clauses and dependent postcondition conjuncts
+still need their own well-formedness justification.
+
+\subsection{Deriving the counter's update}
+
+\paragraph{Opening and reading.}
+To access a representation field, unfold its class predicate. The field
+read rule for the exposed record is
+\[
+\hoare{o\mapsto_p r}{\mathsf{Box.read}(o).f}
+      {\lambda v.\ o\mapsto_p r\sep\pure{v=r.f}}.
+\tag{Read}
+\]
+\textbf{In \code{Get}.} Opening \(\inv_C(o,p,m)\) gives the record and
+\(m=\nu(r.count)\). Reading \code{count} therefore returns \(v\) with
+\(\nu(v)=m\). No field changes; the same record and model close the
+predicate. This proof works at any admissible fraction, not only at full
+permission.
+
+\paragraph{Writing and arithmetic.}
+An assignment replaces the field in the same boxed record:
+\[
+\hoare{o\mapsto_1 r}
+ {\mathsf{Box.write}(o,r[f:=v])}
+ {o\mapsto_1 r[f:=v]}.
+\tag{Write}
+\]
+The expression producing \(v\) is evaluated first, with whatever
+operation-specific obligations it requires.
+
+\textbf{In \code{Increment}.} The read establishes
+\(\nu(r.count)=m\). The pure context gives
+\(0\le m<2^{31}-1\), so machine addition produces a value \(v\) with
+\(\nu(v)=m+1\). Instantiate (Write) with \(f=count\). The resource now
+contains \(r[count:=v]\); the old model is not automatically a valid
+model of this record.
+
+\paragraph{Closing.}
+The packaging obligation is
+\[
+\mathsf{representation}_C(o,p,r,\bar\mu)
+\sep\pure{\Psi_C^{pure}(r,\bar\mu)\land
+             m'=\alpha_C(r,\bar\mu)\land\Phi_C(m')}
+\ \vdash\ \inv_C(o,p,m').
+\tag{Close}
+\]
+The representation term includes the box, owned children, and spatial
+invariant from \eqref{eq:inv}.
+
+\textbf{In \code{Increment}.} Choose \(m'=m+1\). Nonnegativity follows
+from \(m\ge0\), and the updated field has exactly this value. Closing
+establishes both the object invariant and the functional postcondition.
+The full proof can be read as a sequence of states:
+\[
+\begin{array}{c|l}
+\text{entry}&\inv_C(o,1,m),\quad 0\le m<2^{31}-1\\
+\text{open}&o\mapsto_1 r,\quad \nu(r.count)=m\\
+\text{add}&\nu(v)=m+1\quad\text{and }v:\mathsf{Int32}\\
+\text{write}&o\mapsto_1 r[count:=v]\\
+\text{close}&\inv_C(o,1,m+1).
+\end{array}
+\]
+The generated body makes the connection to actual Pulse explicit
+(names and field qualifications shortened):
+\begin{lstlisting}[language=Pulse]
+unfold counter_inv o m;
+let r0 = B.op_Bang o;
+let r1 = B.op_Bang o;
+B.op_Colon_Equals o ({ r1 with count = I32.add r0.count 1l });
+let r2 = B.op_Bang o;
+fold counter_inv o (I32.v r2.count);
+()
+\end{lstlisting}
+\code{B.op_Bang} reads the box and \code{B.op_Colon_Equals} writes it.
+The record update retains the other fields of its current record;
+the final read supplies the model used to close the invariant.
+The extra reads are present in the emitted code, not an extra loop or
+a replacement mathematical implementation.
+
+Opening is a proof window: representation invariants need not hold after
+every intermediate store, but must be restored at the boundary promised
+by the contract. An owned child need not be opened just because its parent
+is; its public method can be called with its predicate still folded.
+
+\paragraph{Construction.}
+A constructor allocates fresh representation storage, executes its
+initialization, and proves its class predicate plus its declared result:
+\[
+\mathsf{new}\ C(\bar v)
+\leadsto
+\mathsf{allocate};t_{\mathrm{ctor}};\mathsf{close}
+:\exists o,m.\inv_C(o,1,m)\sep Q_{\mathrm{ctor}}(m,\bar v).
+\tag{New}
+\]
+\textbf{In \code{new Counter()}.} The initializer stores zero. Choose
+\(m=0\), prove the invariant, and return full ownership with model zero.
+Without the constructor's \code{Ensures}, the client would know only
+that some nonnegative model exists. Allocation failure and exact GC
+behavior are outside this core.
+
+\subsection{Using contracts rather than reopening implementations}
+
+The next method extends our running example without adding a field:
+\begin{lstlisting}
+[Requires("@this.Value < 2147483646")]
+[Ensures("@this.Value == Old(@this.Value) + 2")]
+public void IncrementTwice() {
+    Increment();
+    Increment();
+}
+\end{lstlisting}
+It is the corpus's actual delegating method.
+
+For a call to a method with contract \(P_f,Q_f\), the rule is:
+evaluate receiver and arguments once in source order, instantiate the
+entry models, establish \(P_f\), emit the call, and introduce the models
+in \(Q_f\). Written with an unaffected frame \(F\),
+\[
+\inferrule*[right=Call]
+ {P\vdash P_f[\theta]\sep F}
+ {\langle P\rangle\ o.f(\bar v)\leadsto
+       f(\tr o,\tr{\bar v},\#\bar m)\
+       \langle Q_f[\theta]\sep F\rangle}.
+\]
+\textbf{First call.} Instantiate the counter's model with \(m\).
+The precondition \(m<2^{31}-2\) implies \(m<2^{31}-1\).
+The call returns \(\inv_C(o,1,m_1)\) and \(m_1=m+1\).
+\textbf{Second call.} Now \(m_1<2^{31}-1\); instantiate its entry model
+with \(m_1\), not \(m\). It returns \(m_2=m_1+1=m+2\).
+
+The sequencing rule composes precisely this intermediate assertion:
+\[
+\inferrule*[right=Seq]
+ {\langle P\rangle s_1\leadsto t_1\langle R\rangle\\
+  \langle R\rangle s_2\leadsto t_2\langle Q\rangle}
+ {\langle P\rangle s_1;s_2\leadsto t_1;t_2\langle Q\rangle}.
+\]
+\textbf{Here}, \(R\) is the first call's folded counter predicate at
+\(m_1\), together with \(m_1=m+1\). Neither call needs the private field.
+In fact, opening the receiver for the entire delegating method would
+get in the way: \code{Increment} expects the folded predicate.
+The translation opens around representation accesses, not mechanically
+around every method body.
+
+The frame principle says that a separately owned, unaffected object
+remains available:
+\[
+\hoare{P}{t}{Q}
+\quad\Longrightarrow\quad
+\hoare{P\sep F}{t}{Q\sep F}.
+\tag{Frame}
+\]
+\textbf{For two counters}, take \(P=\inv_C(c,1,m)\) and
+\(F=\inv_C(d,1,n)\), adding the increment precondition. Incrementing
+\(c\) preserves \(d\)'s model \(n\). The premise is separate ownership,
+not a guess that different variable names imply different objects.
+
+Sharing has a different rule:
+\[
+\inv_C(o,p,m)\dashv\vdash
+ \inv_C(o,p/2,m)\sep\inv_C(o,p/2,m).
+\tag{Share}
+\]
+\textbf{For the counter}, \code{Pal.Share(c)} can make two read
+permissions available to aliases that call \code{Get}; gathering restores
+the combined permission. Neither half may call \code{Increment}.
+For automatic predicates the sharing proof follows their structure.
+For user-defined spatial invariants, the required fractional capability
+must itself be supplied by checked share/gather operations; arbitrary
+predicates are not assumed splittable.
+
+\subsection{Specifications can be libraries, not compiler features}
+
+The counter's model happens to be an integer. Nothing requires every
+model to be built into the tool. Consider a mathematical association
+list supplied by a user in \fst:
+\begin{lstlisting}[language=FStar]
+noeq type assoc (k: Type0) (v: Type0) =
+  | Empty : assoc k v
+  | Entry : k -> v -> assoc k v -> assoc k v
+\end{lstlisting}
+The corpus exposes that type through the following \cs\ specification
+face (excerpt):
+\begin{lstlisting}
+[SpecType("UserAssoc.assoc")]
+public readonly struct SpecAssoc<K, V> {
+    [SpecOp("UserAssoc.length")]
+    public SpecInt Count => throw new InvalidOperationException();
+
+    [SpecOp("UserAssoc.get")]
+    public SpecInt Get(SpecInt key, SpecInt fallback) =>
+        throw new InvalidOperationException();
+}
+\end{lstlisting}
+The binding rule is deliberately small:
+\[
+\tr{\mathsf{SpecAssoc}\langle K,V\rangle}
+ =\mathsf{UserAssoc.assoc}\ \tr K\ \tr V,\qquad
+\tr{a.\mathsf{Get}(k,d)}
+ =\mathsf{UserAssoc.get}\ \tr a\ \tr k\ \tr d .
+\tag{SpecOp}
+\]
+\textbf{For a map model \(\mu\)}, the specification
+\code{m.Map.Get(key, 0)} becomes \(\mathsf{UserAssoc.get}\ \mu\
+\nu(key)\ 0\). Section~\ref{sec:examples} gives the executable traversal
+proved against it. No compiler case for association lists is added.
+
+``Model class'' thus involves two different roles. An ordinary object
+such as Counter owns a representation and abstracts it to a model.
+A \code{SpecType} class or struct is a typed face for an \fst\ type;
+its \code{SpecOp} members name mathematical or logical operations.
+It is not automatically another mutable object with a generated
+ownership predicate. A normal \code{[Spec]} function can be translated
+from its pure \cs\ body, whereas \code{SpecOp} binds an existing library
+definition. \code{IncludePulseFile} brings the library into the proof.
+These mechanisms extend to \code{SlProp}-valued operations: Boolean
+clauses become \(\pure\phi\), while spatial clauses contribute resources
+directly. SortedSet will exploit precisely this distinction.
+
+\subsection{What disappears from the running \cs\ program}
+
+The verification build defines \code{PAL}. The ordinary build does not.
+This is more precise than saying ``ghost-looking code is ignored.''
+Attributes provide metadata, not runtime assertions.
+\code{[Spec]} and \code{[Model]} declarations can remain in the assembly;
+their specification role does not by itself erase a normal call.
+They must not be evaluated by the executable algorithm. The throwing
+\code{SpecAssoc.Get} stub makes misuse particularly visible.
+
+Proof-call erasure uses \cs's \code{Conditional} mechanism:
+\[
+\mathsf{erase}(\mathsf{conditionalProofCall}(\bar e))
+ =\mathsf{skip},
+\quad\text{including evaluation of every }e_i.
+\tag{Erase}
+\]
+\textbf{For a counter proof}, \code{Pal.Assert(c.Value >= 0)} contributes
+a proof obligation but no call or evaluation of \code{c.Value} without
+\code{PAL}. A user \code{void} lemma should likewise carry
+\code{[Conditional("PAL")]}. This gives one shared executable method
+body, not a verified algorithm selected by one branch and a different
+production algorithm selected by another.
+
+Capturing a proof value needs the same care. A result's ghost type does
+not erase the side effects of an ordinary initializer. The supported
+pattern is:
+\begin{lstlisting}
+Ghost<SpecInt> before = default;
+Pal.Capture(ref before, c.Value);
+\end{lstlisting}
+The translation binds an immutable erased snapshot; the stock compiler
+omits the capture and its arguments. Capture must immediately follow the
+default declaration; reassignment and recapture are rejected.
+For mutable erased state, \code{Pal.UpdateGhost(ref state, value)}
+requires a pure value expression, appropriate write permission, and a
+target whose \fst\ representation is actually erased. It cannot update
+an informative field under the pretext of a proof step.
+
+Most specification declarations need no preprocessing guard. If a ghost
+field would change an existing object's CLR layout, a \code{\#if PAL}
+field and a non-PAL ref-returning specification property can expose
+the same name while omitting the physical field. The current SortedSet
+uses this pattern. Conditional erasure preserves the algorithm only
+when these checks and build conventions hold; it is not a theorem about
+arbitrary uses of \code{\#if}.
+
+\subsection{Inheritance: one contract, several representations}
+\label{sec:inheritance}
+
+A counter has only one representation. To see why inheritance needs
+more, switch to the corpus's \code{Shape}/\code{Square} example.
+The base knows an area; the leaf stores a side:
+\begin{lstlisting}
+public abstract class Shape {
+    [Model, Refine("Result >= 0")]
+    protected abstract SpecInt Area { get; }
+    [Spec] public SpecInt TheArea => Area;
+
+    [Frac("p")]
+    [Requires("@this.TheArea <= 2147483647")]
+    [Ensures("Result == @this.TheArea")]
+    public abstract int GetArea();
+
+    [Requires("4 * @this.TheArea <= 2147483647")]
+    [Ensures("@this.TheArea == 4 * Old(@this.TheArea)")]
+    public abstract void Double();
+}
+
+[Invariant("side >= 1")]
+public sealed class Square : Shape {
+    private int side;
+    [Model, Refine("Result >= 1")]
+    private SpecInt Side => side;
+    protected override SpecInt Area => Side * Side;
+
+    // Constructor and leaf-only observations omitted here.
+    public override int GetArea() { return side * side; }
+    public override void Double() { side = 2 * side; }
+}
+\end{lstlisting}
+The declarations map to core classes \(Square<:Shape\), models
+\(M_{Square}=\{s:\mathbb Z\mid s\ge1\}\) and
+\(M_{Shape}=\{a:\mathbb Z\mid a\ge0\}\), and the forgetting function
+\(F(s)=s^2\). The override of the model member is this function, not
+a runtime field projection through a base-class layout.
+
+\paragraph{The base view.}
+For a leaf \(D\) viewed as base \(B\), the representation relation is
+\[
+I_{D\text{ as }B}(o,p,b)=
+ \exists d.\inv_D(o,p,d)\sep\pure{b=F_{D,B}(d)} .
+\tag{View}
+\]
+\textbf{For Square}, instantiate \(d=s\), \(b=a\), and \(F(s)=s^2\).
+Owning a square as a shape therefore keeps the actual square resource
+while exposing only area \(a=s^2\). It does not allocate a second object.
+For the corpus statement \code{Shape s = new Square(5)}, the constructor
+provides side \(5\); the view exposes area \(25\).
+
+\paragraph{Checking an override.}
+The implementation must establish the \emph{base} contract through
+this relation:
+\[
+\hoare{I_{D\text{ as }B}(o,1,b)\sep\pure{P_B(b)}}
+      {t_{D.f}}
+      {\exists b'.I_{D\text{ as }B}(o,1,b')
+                    \sep\pure{Q_B(b,b')}} .
+\tag{Override}
+\]
+\textbf{For \code{Square.Double}}, opening the view supplies
+\(a=s^2\) and \(4s^2\le2^{31}-1\).
+Since \(s\ge1\), these imply that \(2s\) is representable.
+The actual store produces side \(s'=2s\). The base model becomes
+\[
+a'=F(s')=(2s)^2=4s^2=4a,
+\]
+exactly the inherited postcondition. Checking merely that the square
+still has a positive side would miss the point. Nor may the override
+silently demand a stronger precondition than the one its clients know.
+
+\paragraph{Packaging and dispatch.}
+Conceptually, a base reference packages a representation type \(A\),
+an invariant \(I:A\to\mathsf{perm}\to M_B\to\mathsf{slprop}\), and
+method slots checked at \(I\). A mutating slot has the schematic type
+\[
+\forall o,b.\quad
+\stt\ \mathsf{unit}\
+ (I(o,1,b)\sep\pure{P_B(b)})
+ (\lambda\_.\exists b'.I(o,1,b')\sep\pure{Q_B(b,b')}).
+\]
+The dispatch translation is
+\[
+\tr{x.f(\bar v)}
+ =\mathsf{let}\ (pkg,o)=\mathsf{recover}(x);\
+                     pkg.f(o,\tr{\bar v}).
+\tag{Dispatch}
+\]
+\textbf{For the corpus's \code{Grow(Shape s)}}, the body
+\code{s.Double()} selects the \code{Double} slot and learns
+\(a'=4a\). Its proof never reads a side or mentions Square.
+For \code{new Square(5)} followed by \code{GetArea()}, the same
+dispatch interface returns \(25\). Upcasting preserves enough
+implementation evidence for supported downcasts; arbitrary recovery of
+an unknown leaf is not allowed.
+
+This package contains a predicate, and so cannot simply be placed in
+every small box or array element. The implementation hides it in
+\code{FStar.Dyn.dyn}. Its faithful \code{recover} contract is an
+interface-only trust boundary, not something proved by the override
+calculation above. The package's slot contracts and leaf adapters are
+checked. This separation between a checked use and a trusted primitive
+is important to the argument for the design.
+
+\paragraph{Beyond abstract bases.}
+The \code{open_concrete} example has instantiable \code{Account},
+inherited field \code{balance}, a nonvirtual \code{Deposit}, and virtual
+\code{Fee}; \code{Premium} and \code{Gold} override the latter.
+Normalization factors such a class into an abstract contract view and
+a concrete implementation. Thus it enters the same package design rather
+than needing a new logic of dispatch. A client's knowledge of
+\code{Fee} remains its base contract, \(0\le result\le100\), not the
+currently visible implementation's return value. Section~\ref{sec:examples}
+returns to this example. General resource-valued virtual signatures and
+unrestricted interface dispatch remain outside this basic encoding.
+
+The core design is now visible: models explain objects; ownership
+justifies access; contracts relate successive models; and inherited
+contracts describe what any packaged implementation must do.
+The next extensions change the representation and control outcomes,
+not those principles.

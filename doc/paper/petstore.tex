@@ -1,0 +1,236 @@
+\section{Beyond algorithmic proof: verifying concurrent transactions}
+\label{sec:petstore}
+
+A verified library algorithm has a fairly direct input/output question.
+A web application's important properties instead span transactions,
+shared state, and external services. The pet-store example shows how
+\pal's specification interface can connect executable \cs\ business
+logic to a verified concurrent model, while exposing rather than
+concealing the unverified database binding. Imagine two customers trying
+to buy the last available unit. Checking that each local stock decrement
+is nonnegative is not enough if both decisions can be made against an
+outdated shared state. The desired property concerns a complete
+transaction and its place among other transactions.
+
+This section develops the verified business core and its concurrent
+database model. Section~\ref{sec:application} then builds the whole
+application around that core: the user-facing workflow, ASP.NET hosting,
+SQL storage, runtime bindings, and the precise claim that composes across
+those layers. Both sections use the separate pet-store development at
+\code{68787f0}, not a port reverified against the PR~\#12 compiler.
+
+\subsection{A model of business state and legal transitions}
+
+The core contains \code{Ops.cs} with
+\code{Restock}, \code{SetCartQty}, \code{AddToCart}, and
+\code{PlaceOrder}; \code{Db.cs} supplies typed specification faces and
+database-operation contracts. \code{PetStoreModel.fst} defines a pure database model
+and legal transitions. \code{PetStoreDb.fst} implements operations on
+that model using a lock and monotonic ghost state.
+
+For now, reason through that interface: reads observe the transaction's
+current model, writes update it, and commit publishes a legal transition.
+The pure theory proves invariant preservation; the translated \cs\
+proves that the business operations implement those transitions.
+Whether a SQL backend realizes the interface is a separate obligation,
+addressed after the model and operation proofs are understood.
+
+The database model is
+\[
+d=(n,\mathit{stock},\mathit{received},\mathit{cart},
+                        \mathit{orders},\mathit{nextOid}).
+\]
+Products have identifiers \(1,\ldots,n\). Functions represent keyed
+tables; missing quantities are zero. Legal steps are cart updates,
+restocks, and order placements. The preorder \(\mathsf{evolves}\) is
+their reflexive-transitive closure. Among the invariant's clauses are
+\begin{align}
+0&\le\mathit{stock}_d(p),&
+0&\le\mathsf{sold}(p,\mathit{orders}_d),\nonumber\\
+\mathit{stock}_d(p)+\mathsf{sold}(p,\mathit{orders}_d)
+   &=\mathit{received}_d(p)
+   \le \mathsf{Int32.MaxValue}. \label{eq:conserve}
+\end{align}
+Carts have quantities between 0 and 99 and are zero outside the catalog.
+The next order identifier equals the number of accepted orders plus one,
+and stays representable. This is conservation of quantities, not
+tracking identities of individual physical animals or proving payment
+correctness.
+
+\impl{
+\appref{demo/petstore/Verified/PetStoreModel.fst}{L26-L135}{database and legal transitions},
+\appref{demo/petstore/Verified/PetStoreModel.fst}{L161-L185}{global invariant},
+and
+\appref{demo/petstore/Verified/PetStoreModel.fst}{L250-L278}{preservation/no_oversell}
+state the mathematical claim.}
+
+\subsection{A transaction can break conservation internally, but not publish it}
+
+The shared store has a reference to \(d\), a lock, and a monotonic ghost
+reference \(h\) ordered by \(\mathsf{evolves}\).
+The lock protects
+\[
+\mathsf{LockInv}(s)=
+\exists d.\ s.db\mapsto d
+\sep\mathsf{MR}(s.hist,1,d)\sep\pure{\mathsf{Inv}(d)}.
+\]
+A client holds \(\mathsf{Live}(s)\), a share of the lock-alive
+permission. That resource can be split among request threads.
+Beginning a transaction acquires the lock and yields
+\[
+\begin{split}
+\mathsf{Open}(s,t,d)=&
+s.db\mapsto d\sep\mathsf{MR}(s.hist,1,t.start)
+\sep\mathsf{Acquired}(s.lock)\\
+&{}\sep\pure{\mathsf{Inv}(t.start)\land
+             \mathsf{Bounded}(d)\land d.n=t.start.n}.
+\end{split}
+\]
+The authoritative history remains at the entry state while the mutable
+tables move through intermediate states. In particular,
+\(\mathsf{Open}\) does not assert conservation of the intermediate
+database: checkout decrements stock before inserting the order.
+The lock prevents another modeled client from observing this partial
+update.
+
+Commit requires a legal evolution from \code{t.Start} to the current
+state. The model proves the invariant, advances the monotonic history,
+takes snapshots, and releases the lock. Rollback restores the entry
+state. The returned receipt carries \code{Before}, \code{After},
+and \code{OrderId}, with a resource
+\[
+\begin{aligned}
+\mathsf{Witnessed}(s,r)={}&
+\mathsf{Snapshot}(s.hist,r.before)
+\sep\mathsf{Snapshot}(s.hist,r.after)\\
+&{}\sep\pure{\mathsf{Inv}(r.before)\land\mathsf{Inv}(r.after)
+                    \land\mathsf{evolves}(r.before,r.after)}.
+\end{aligned}
+\]
+Snapshots remain valid as other clients advance the history.
+Two snapshots alone do not prove that no transaction intervened:
+the atomic interval follows from holding the exclusive lock from begin
+to commit, together with the transaction's entry/exit equalities.
+The receipt records that interval's endpoints without requiring
+continued exclusive ownership after the operation returns.
+
+\impl{
+\appref{demo/petstore/Verified/PetStoreDb.fst}{L55-L89}{lock_inv/open_tx/witnessed}
+define these resources.
+\appref{demo/petstore/Verified/PetStoreDb.fst}{L245-L269}{commit_step}
+connects publication to the monotonic history;
+\appref{demo/petstore/Verified/PetStoreDb.fst}{L304-L324}{rollback}
+implements the unchanged-state case.}
+
+\subsection{The checkout proof, from loops to a business transition}
+
+The central part of the actual \cs\ contract names both endpoints:
+\begin{lstlisting}
+[Requires("Db.Live(s)")]
+[Ensures("Db.Live(s)")]
+[Ensures("Db.Witnessed(s, Result)")]
+[Ensures("Pal.Implies(Model.Fillable(Result.Before, c) && " +
+    "Model.IdsLeft(Result.Before), " +
+    "Result.OrderId == Result.Before.NextOid && " +
+    "Model.OrderPlaced(Result.Before, Result.After, c, Result.OrderId))")]
+[Ensures("Pal.Implies(!(Model.Fillable(Result.Before, c) && " +
+    "Model.IdsLeft(Result.Before)), " +
+    "Result.OrderId == 0 && Pal.Same(Result.After, Result.Before))")]
+public Receipt PlaceOrder(int c) { /* body below */ }
+\end{lstlisting}
+Unlike Counter's automatically assembled receiver resource,
+\code{Live} and \code{Witnessed} are explicitly supplied spatial
+predicates. They are bound from Pulse through \code{SpecOp}, using the
+same mechanism as the user-defined collection predicate.
+
+\code{PlaceOrder(c)} first scans the catalog without modifying the
+transaction state. After processing products below \(p\), its loop
+maintains
+\[
+\begin{split}
+1\le p\le n+1,\qquad
+\mathit{any}&\Longleftrightarrow
+       \exists q.\ 1\le q<p\land d_0.cart(c,q)>0,\\
+\mathit{ok}&\Longleftrightarrow
+       \forall q.\ 1\le q<p\Rightarrow d_0.cart(c,q)\le d_0.stock(q).
+\end{split}
+\]
+It also preserves \(\mathsf{Live}\), \(\mathsf{Open}(s,t,d_0)\),
+and the entry invariant. The measure is \(n+1-p\).
+At exit, the two Booleans decide
+\(\mathsf{Fillable}(d_0,c)\): the cart is nonempty and every requested
+quantity is available. If not fillable, or if no next identifier can be
+allocated, the method rolls back.
+
+The second loop decrements stock. Its current database is named by a
+pure function, \(\mathsf{TakeUpTo}(d_0,c,p)\), that subtracts the cart's
+quantities for products below \(p\) and leaves everything else unchanged.
+The invariant is therefore a relation to a single entry snapshot, not
+a loosely stated ``stock is nonnegative.'' The first loop's result
+justifies each subtraction and its machine bounds. After the second
+loop, the code inserts an order containing the cart's quantities and
+clears that cart. The pure lemma \code{checkout_placed} proves that the
+composed state is exactly \(\mathsf{OrderPlaced}(d_0,d_1,c,oid)\).
+That discharges the commit precondition.
+
+The following excerpt makes the source/proof correspondence concrete:
+\begin{lstlisting}
+// After the first scan and the rollback guards:
+p = 1;
+while (p <= count) {
+    Pal.Invariant(Db.Live(s));
+    Pal.Invariant(Db.Open(s, t, DbState.TakeUpTo(t.Start, c, p)));
+    Pal.Invariant(Model.Inv(t.Start));
+    // Catalog bounds and stocked-prefix facts omitted.
+    Pal.Decreases(count + 1 - p);
+    int want = Sql.CartQty(s, t, c, p);
+    int have = Sql.Stock(s, t, p);
+    if (want > 0) {
+        ModelLemmas.StockedAt(t.Start, c, count + 1, p);
+        Sql.SetStock(s, t, p, have - want);
+    }
+    p = p + 1;
+}
+Sql.InsertOrder(s, t, c);
+Sql.ClearCart(s, t, c);
+ModelLemmas.CheckoutPlaced(t.Start, c);
+return Sql.CommitOrder(s, t, c, oid);
+\end{lstlisting}
+The loop does not repeatedly re-prove global conservation: its current
+state is a prefix update of the entry state. Only the complete
+order-placement sequence establishes the transition that permits
+publication. This is the transaction-level counterpart of temporarily
+opening an object's invariant in Section~\ref{sec:core}.
+
+Consequently, a returning checkout satisfies
+\[
+\begin{array}{ll}
+\mathsf{Fillable}(d_0,c)\land\mathsf{IdsLeft}(d_0)
+ &\Rightarrow oid=d_0.nextOid\ \land\
+                 \mathsf{OrderPlaced}(d_0,d_1,c,oid),\\
+\neg(\mathsf{Fillable}(d_0,c)\land\mathsf{IdsLeft}(d_0))
+ &\Rightarrow oid=0\ \land\ d_1=d_0 .
+\end{array}
+\]
+The order transition states the exact cart lines, exact stock decrease,
+cart clearing, order-list extension, and identifier increment. Its frame
+clauses say what does not change. Applying invariant preservation along
+\(\mathsf{evolves}\) yields nonnegative stock and
+\(\mathsf{sold}(p)\le\mathit{received}(p)\) for every product at
+published states, under modeled concurrent interleavings.
+
+\impl{
+\appref{demo/petstore/Verified/Ops.cs}{L95-L174}{PlaceOrder}
+contains the two loops and contract.
+\appref{demo/petstore/Verified/PetStoreModel.fst}{L314-L365}{prefix-state lemmas}
+connect their invariants to the database transition.
+The analogous smaller operations establish \code{Restocked} or
+\code{CartUpdated}, or return an unchanged-state receipt.}
+
+We have now proved a useful statement about concurrent business
+operations, relative to the database-operation contracts. We have not
+yet explained how an HTTP request reaches those operations, what is
+stored in the real database, or why a runtime transaction should
+correspond to the model's lock. The next section supplies that context
+and separates checked composition from the remaining correspondence
+assumptions.

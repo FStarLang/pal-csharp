@@ -1,0 +1,121 @@
+\subsection{Practical assurance and semantic boundaries}
+\label{sec:assurance}
+
+Verifying the target proves its contracts relative to its dependencies.
+It does not, by itself, prove that the target implements the source
+semantics, that the chosen contracts express the desired behavior, or
+that a trusted external operation honors its model.
+Practical assurance therefore needs several different kinds of evidence.
+
+\subsubsection{Checks already present in the artifact}
+
+\paragraph{Positive proofs and source compilation.}
+The acceptance harness separately compiles annotated programs with the
+stock compiler and verifies translated modules. Independently written
+variants test whether the same contracts can be proved without compiler
+changes. Small Pulse probes isolate target-language behavior on which
+the translation depends, such as ownership splitting, stateful guards,
+and invariant packing. Source provenance checks and a ban on
+example-specific identifiers in the compiler discourage special pleading.
+
+\paragraph{Refusals at the right boundary.}
+Frontend diagnostic tests cover unsupported syntax.
+Proof-refusal tests must first compile as \cs\ and translate cleanly;
+then Pulse must reject the expected resource or pure obligation, mapped
+to the marked source line. A syntax error is not evidence that a false
+contract was detected. SortedSet's experiments are more targeted:
+their script exposes failed verification, while the study records which
+module and obligation failed. A nonzero experiment exit alone is not
+as strong as the general refusal harness's reason-and-location checks.
+
+\paragraph{Executing the translation.}
+\code{test/runtime_comparison} compares Release \cs\ output with OCaml
+extracted from the generated Pulse, covering Boolean operators,
+evaluation effects, conversions, debug-call erasure, arrays, and several
+hierarchy clients. It tests the actual translation, not a separately
+written Pulse analogue. The hierarchy execution uses a test-only dynamic
+recovery adapter; it does not discharge the recovery assumption.
+Raw-slice extraction prevents executing the verified span round-trip in
+the recorded configuration. That limitation must remain visible.
+
+\paragraph{Trust changes are review events.}
+The trust-boundary script hashes interface-only support modules,
+sources containing assumptions/admits, and toolchain pins. The library
+build rejects an \code{ADMIT} setting that would populate normal caches
+with admitted checks. These controls are valuable, but the manifest is
+a conservative syntactic inventory, not the transitive logical
+dependency closure of every theorem. Application-local assumptions, such
+as the pet store's acquisition primitive, need their own review.
+
+\impl{
+\mainref{test/verify.mk}{L1}{verify.mk},
+\mainref{test/pulse_refusals/run.sh}{L1}{proof-refusal harness},
+\mainref{test/runtime_comparison/run.sh}{L1}{runtime comparison}, and
+\mainref{test/trust-boundary.py}{L1}{trust inventory}
+implement these distinct checks.
+\mainref{doc/soundness-campaign.md}{L1}{soundness campaign}
+records their integrated historical run; this report does not substitute
+that record for a fresh run of every proof.}
+
+\paragraph{The PR~\#12 additions.}
+The normal SortedSet sample target also includes a stock-C\# regression
+against the actual compiled assembly, not a source-rewritten proof-erased
+surrogate. Its recorded comparisons cover set operations, views,
+cloning, callbacks, dictionary replacement, and field layout.
+A separate matched red-black experiment compares region and inductive
+ownership implementations, including comparer traces and tree structure.
+These executions complement the ownership proofs: they do not prove
+uncovered virtual dispatch or replace the verification of every included
+module. Conditional-ghost refusals challenge erasure and permission
+boundaries directly.
+
+\subsubsection{A repaired modeling error illustrates why tests must be adversarial}
+
+An earlier array-length axiom bounded the length of every raw Pulse
+array by \(\mathsf{Int32.MaxValue}\), and a similar axiom bounded all
+slices. The campaign constructed a proof-only large Pulse allocation
+and derived \(\mathsf{False}\) from \(\emp\). The problem was not whether
+CLR array lengths are bounded; it was that the axiom quantified over a
+larger type than CLR arrays.
+
+The length-carrying array wrapper and refined span type replace that
+global assertion with a representational restriction. The original
+contradiction attempts remain negative tests that must fail at the
+appropriate type/refinement boundary. The campaign also reports concrete
+semantic counterexamples involving Boolean XOR, named-argument ordering,
+checked narrowing casts, and conditional debug calls. Repairs either
+implement the behavior or reject the unsupported case. These examples
+show why a large set of successful functional proofs is insufficient
+evidence of translation fidelity.
+
+\subsubsection{Limits and remaining trust}
+
+Normal arithmetic checks representability; this is a verified fragment
+of unchecked \cs, which can wrap. Explicit wrapping translations model
+selected operations. Signed division, shift masking, casts, overflow
+contexts, and effectful lvalues each need their own rule.
+Single evaluation is crucial: replacing \code{a[Bump()]++} by two
+independently evaluated lvalues changes the source program.
+Null and bounds safety are commonly preconditions/proof obligations,
+not proofs of every possible runtime exception path.
+
+The artifact supports selected explicit exceptions through Pulse's
+exception mechanism, but does not model every CLR failure.
+General floating-point behavior, decimal/library bindings, opaque
+identity operations, arbitrary interfaces, shared mutation,
+resource exhaustion, and runtime scheduling are not silently covered by
+the featherweight calculus. Comparers and delegates may be modeled as
+pure, deterministic, terminating operations with algebraic laws that
+arbitrary \cs\ implementations need not satisfy. The \code{recover}
+primitive, platform size assumptions, admitted empty-array and LINQ
+implementations, interface-only libraries, and user-written trust
+extensions remain in the relevant dependency boundaries.
+Removing one inconsistent axiom is not evidence that all other
+assumptions are consistent.
+
+Useful next assurance work includes generated differential programs,
+systematic mutation testing, and a matrix crossing source features with
+their proof obligations. A surviving mutation may reveal a weak contract,
+not just a translator bug. These are recommendations, not measurements
+of campaigns performed for this report. Appendix~\ref{app:gaps}
+separates implemented checks, semantic restrictions, and residual trust.

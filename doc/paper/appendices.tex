@@ -1,0 +1,455 @@
+\section{Additional details of the explanatory calculus}
+\label{app:rules}
+
+The main text instantiates each central rule on source code. This appendix
+records conventions and side conditions suppressed there. The calculus
+is deliberately bounded; it is not an assertion that every accepted
+\cs\ construct has been reduced to a mechanized core.
+
+\subsection{Declarations and source states}
+
+A concrete declaration has the shape
+\[
+\begin{split}
+C\ \mathsf{extends}\ B\ \{&
+ \bar f:\bar\tau;\
+ \mathsf{model}\ M_C^0\ \mathsf{refined\ by}\ \Phi_C;\
+ \mathsf{abstracts\ by}\ \alpha_C;\\
+ &\mathsf{invariant}\ \Psi_C;\
+ \mathsf{constructor}\ k;\
+ \overline{\mathsf{method}\ m}\ \}.
+\end{split}
+\]
+The class table is finite and inheritance acyclic. Fields and methods
+are resolved symbols. Signatures include parameter modes, resource and
+pure clauses, and whether the receiver's model is preserved or changed.
+Ghost arguments are distinct from runtime arguments. An abstract base
+in the normalized core declares a model and contracts, not a leaf's
+field layout.
+
+A source state is \((\rho,H)\), where \(\rho\) maps locals to values or
+by-reference locations and \(H\) maps object locations to tagged records.
+The array extension adds fixed-length element sequences. Evaluation
+returns a value, updated state, and an appropriate control outcome.
+Copying a reference does not copy a record. Nonvirtual calls resolve
+statically; virtual calls use the dynamic class after evaluating the
+receiver and arguments in source order.
+
+Null dereferences, invalid casts, and out-of-bounds operations are
+faults in this bounded operational account. A normal-operation proof
+excludes them unless a particular extension explicitly models the
+exception. Constructor execution is included; allocation failure,
+finalization, physical stack limits, and the GC are not.
+
+\subsection{Evaluation order is part of the translation}
+
+A compound lvalue cannot be translated by blindly duplicating syntax.
+For an indexed compound assignment, the supported pattern is
+\[
+\begin{split}
+&\mathsf{let}\ a_0=\mathsf{eval}(a);\
+ \mathsf{let}\ i_0=\mathsf{eval}(i);\
+ \mathsf{let}\ old=\mathsf{read}(a_0,i_0);\\
+&\mathsf{let}\ v=\mathsf{eval}(e);\
+ \mathsf{write}(a_0,i_0,old\mathbin{\mathit{op}}v).
+\end{split}
+\]
+For \code{a[Bump()] += e}, the index calculation runs once, and the
+old target value is read before an effectful right-hand expression
+can alter it. Some receiver shapes are rejected because the translator
+does not yet have an ownership-preserving implementation.
+The \mainref{test/step_once/StepOnce.cs}{L1}{StepOnce} regression
+and executable comparison suite exercise single-evaluation behavior.
+
+Short-circuit \code{&&} and \code{||} execute the second operand only
+in the appropriate branch. Eager Boolean operators evaluate both.
+Normal sequencing applies only on fall-through; return, break,
+continue, and exceptions have separate propagation paths.
+For-loop normalization must execute the step after \code{continue}
+but not after \code{break}. These are semantic requirements, not
+formatting choices for the emitted code.
+
+\subsection{Assertions and state representations}
+
+The main assertion forms are
+\[
+\begin{aligned}
+P::={}&\emp\mid\pure\phi\mid P\sep P\mid\exists x:\tau.P
+       \mid\ell\mapsto_p v\\
+ &\mid\inv_C(o,p,m)\mid\mathsf{Arr}(a,p,s)
+       \mid\mathsf{Slice}(w,p,s)\mid\mathsf{Receipt}(\ldots)
+       \mid\mathsf{UserPred}(\bar v).
+\end{aligned}
+\]
+Existentials here are spatial existentials, printed \code{exists*}
+in Pulse. \(\sep\) prints as \code{**}. User predicates are checked
+definitions or explicitly trusted interfaces, not a new built-in
+case for every application.
+
+\begin{center}
+\begin{tabularx}{\linewidth}{@{}L{0.24\linewidth}XX@{}}
+\toprule
+Source role & Target value & Logical state\\
+\midrule
+\code{int} & \code{FStar.Int32.t} & Numeric projection in specifications.\\
+Mutable local & Local reference & Current cell contents.\\
+\code{ref T} & Reference to \(\tr T\) & Updated contents returned.\\
+\code{out T} & Reference to \(\tr T\) & Uninitialized cell returned initialized.\\
+\code{in T} & Reference to \(\tr T\) & Fractional unchanged contents.\\
+Concrete class & Box of raw record & Model-indexed predicate.\\
+Hierarchy class & Abstract dynamic reference & Base-model package invariant.\\
+Array & Length-carrying storage wrapper & Sequence and permission.\\
+Span & Bounded slice & Contents and any outstanding receipt.\\
+Struct & Possibly refined value record & Pointee ownership is not duplicated.\\
+\code{Ghost<T>} & Erased binder & Contract-determined witness.\\
+\code{[Plain]} node & Raw reference & Explicit supplied resource.\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+A reference-valued field assignment must account for both its old and
+new pointee resources when the field is owned. Updating the raw record
+is not by itself an ownership transfer proof. Likewise, scope cleanup
+follows the generated resource contracts; physical garbage collection
+does not justify discarding an unaccounted logical resource.
+
+\subsection{Control-flow and contract side conditions}
+
+A method has erased entry witnesses. Mutated logical state is
+existentially quantified after it; preserved state retains its entry
+witness. Pure postconditions are guarded by the pure entry precondition
+for well-formedness. This guard does not automatically type an arbitrary
+spatial postcondition. Ordered dependent conjunctions must establish
+bounds before using them in indexed expressions.
+
+For a loop, the author supplies its mathematical invariant; the
+translator assembles the spatial resources of live slots. A measure
+must decrease on every back edge. State-dependent guards have their
+own resource-aware target translation. A measure cannot simply name a
+witness that exists only inside a separately scoped invariant. Counted
+loops may receive syntactically justified measures; general loops
+need explicit guidance.
+
+A \code{try} joins normal and exceptional control with live resources.
+\code{Throws} payload facts refer to entry parameter values and
+\code{Thrown}. The handler's facts come from the \code{try} invariant
+and its class test, not an implicit import of all callee postconditions.
+Resource recovery does not imply unchanged state on failure.
+
+\subsection{What a preservation theorem would additionally need}
+
+A global theorem would need a relation between CLR states and target
+heaps, preservation of evaluation order and dispatch, an account of
+all admitted control outcomes, consistent foreign interfaces, and
+compatibility of erasure. It would also need to connect actual Roslyn
+binding and normalization to this explanatory language.
+Target typechecking does not establish those premises.
+Appendix~\ref{sec:assurance} describes practical checks that address
+particular instances of them without claiming the theorem.
+
+\section{SortedSet: exact contracts and historical experiments}
+\label{app:sortedset}
+
+\subsection{Locating the mathematical dependencies}
+
+The counting theory is unchanged between the historical experiment
+revision and the current PR~\#12 source. These links use the current
+revision; the table's line numbers name
+\code{samples/dotnet-runtime/pal/SortedSet/SortedSetCount.fst}.
+
+\begin{longtable}{@{}L{0.29\linewidth}L{0.43\linewidth}L{0.21\linewidth}@{}}
+\toprule
+Definitions & Role & Source\\
+\midrule
+\endhead
+\code{hit}, \code{found}, \code{unfound} &
+Distinct admitted keys versus unfound occurrences &
+\mainref{samples/dotnet-runtime/pal/SortedSet/SortedSetCount.fst}{L185-L214}{185--214}\\
+\code{lookup_ok}, \code{pos_equiv} &
+Positions represent admitted comparer-equivalence classes &
+\mainref{samples/dotnet-runtime/pal/SortedSet/SortedSetCount.fst}{L228-L245}{228--245}\\
+\code{red_black_height} &
+Size bounds black height, which bounds height &
+\mainref{samples/dotnet-runtime/pal/SortedSet/SortedSetCount.fst}{L352-L375}{352--375}\\
+\code{range_root_height} &
+Account for the depth of a view's root &
+\mainref{samples/dotnet-runtime/pal/SortedSet/SortedSetCount.fst}{L394-L401}{394--401}\\
+\code{marks}, \code{fits} &
+Bit interpretation and position capacity &
+\mainref{samples/dotnet-runtime/pal/SortedSet/SortedSetCount.fst}{L412-L453}{412--453}\\
+\code{loop_inv_g}, \code{loop_inv_s} &
+Prefix counts and seen-position bitmap &
+\mainref{samples/dotnet-runtime/pal/SortedSet/SortedSetCount.fst}{L633-L641}{633--641}\\
+\code{loop_step_g}, \code{loop_step_s} &
+Found-new, found-old, and unfound iteration cases &
+\mainref{samples/dotnet-runtime/pal/SortedSet/SortedSetCount.fst}{L664-L694}{664--694}\\
+\code{loop_step_beyond_s} &
+Correct update for an out-of-capacity position &
+\mainref{samples/dotnet-runtime/pal/SortedSet/SortedSetCount.fst}{L696-L722}{696--722}\\
+\code{loop_done_s}, \code{loop_end_s} &
+Exhaustion and early-break postconditions &
+\mainref{samples/dotnet-runtime/pal/SortedSet/SortedSetCount.fst}{L724-L738}{724--738}\\
+\code{empty_counts_s}, \code{counts_s} &
+Empty-set optimization and range specialization &
+\mainref{samples/dotnet-runtime/pal/SortedSet/SortedSetCount.fst}{L740-L756}{740--756}\\
+\code{counts_decide} &
+Counts decide inclusion and equality &
+\mainref{samples/dotnet-runtime/pal/SortedSet/SortedSetCount.fst}{L839}{839}\\
+\bottomrule
+\end{longtable}
+
+The dependencies are intentionally separate: spatial ownership permits
+reads of the actual tree; lookup establishes the intended index; tree
+height bounds the bitmap; word/bit correspondence interprets its
+operations; the prefix invariant proves the counts. Correct capacity
+does not imply correct range membership, and correct membership does
+not repair insufficient capacity.
+
+The source's \code{Pal.Index(item)} is the foreach protocol's sequence
+index. At the body point after advancing to the next item,
+\code{Pal.Index(item) - 1} denotes the prefix before that item.
+Stable comparer and range observations ensure that old marks retain
+their meaning on subsequent iterations.
+
+\subsection{The four caller results}
+
+Let \(\mathsf{AllHit}_c(S,T)\) mean that every item of \(T\) is equivalent
+under comparer \(c\) to some item of \(S\). The caller contracts state:
+\[
+\begin{array}{ll}
+\mathsf{IsSubsetOf}(A,O)&=\mathsf{AllHit}_c(O,A),\\
+\mathsf{IsProperSubsetOf}(A,O)&=
+ \mathsf{AllHit}_c(O,A)\land\neg\mathsf{AllHit}_c(A,O),\\
+\mathsf{IsProperSupersetOf}(A,O)&=
+ \mathsf{AllHit}_c(A,O)\land\neg\mathsf{AllHit}_c(O,A),\\
+\mathsf{SetEquals}(A,O)&=
+ \mathsf{AllHit}_c(O,A)\land\mathsf{AllHit}_c(A,O).
+\end{array}
+\]
+The checked domain uses the exact set type for \code{other}, permitting
+different comparers; it is not every \code{IEnumerable<T>}.
+The comparer-equality precondition validates the same-comparer fast
+path by requiring reported equality to imply the same comparer object.
+The helper's sequence-level contract and the instantiated public caller
+theorem must not be conflated.
+
+\subsection{Reproducing the original two failures}
+
+The historical patch experiments belong to \code{9d10c26}, before
+the inductive migration. Use an isolated checkout with that revision's
+translator and toolchain, not the current source or a dirty worktree:
+\begin{lstlisting}[language=bash]
+git worktree add --detach /path/to/clean-pal-paper-study \
+  9d10c26e07f5abc9b0bf2d86bf0f2c08d8c77a8a
+cd /path/to/clean-pal-paper-study
+make tools
+make -j"$(nproc)" build lib
+make -C samples/dotnet-runtime/pal/common -j"$(nproc)" -k
+make -C samples/dotnet-runtime/pal/SortedSet -j"$(nproc)" -k
+
+cd samples/dotnet-runtime/pal/SortedSet
+experiments/run.sh original
+experiments/run.sh pr133116-unfixed
+\end{lstlisting}
+The experiment commands intentionally return nonzero for a failed
+verification. They restore the source patch on exit, but generated
+output may still represent the experiment; retranslate the repaired
+source afterward. The recorded expectations are:
+\begin{center}
+\begin{tabularx}{\linewidth}{@{}L{0.30\linewidth}XX@{}}
+\toprule
+Version & Set module & View replica\\
+\midrule
+Original Count-sized bitmap &
+Fails distinct-count preservation &
+Not this experiment's target\\
+Unfixed upstream proposal &
+Verifies & Fails range-specialized distinct count\\
+Range-aware repair &
+Verifies with stated dependencies &
+Verifies with coherence and count premises\\
+\bottomrule
+\end{tabularx}
+\end{center}
+Inspect the mapped obligation, not just the exit status. The original
+experiment adds a height assumption only to exclude the independent
+index-overflow issue. The repaired path obtains its stronger capacity
+bound from proved tree lemmas. The experiments do not establish that
+every unrelated part of either buggy version is correct.
+
+\section{Semantic boundary inventory}
+\label{app:gaps}
+
+This is an inventory of the paper's claims, not an exhaustive list of
+diagnostics. In particular, an admitted implementation and a rejected
+language form are different kinds of boundary.
+
+\begin{longtable}{@{}L{0.21\linewidth}L{0.39\linewidth}L{0.33\linewidth}@{}}
+\toprule
+Area & Supported account & Qualification\\
+\midrule
+\endhead
+Evaluation order &
+Ordered expression prefixes and conditional short-circuit evaluation. &
+Some lvalue and reordered argument forms are rejected.\\
+Integers &
+Machine values, mathematical projections, representability proofs,
+and selected wrapping operations. &
+Not all unchecked arithmetic is replaced by mathematics; division,
+casts, and shifts need their specific semantics.\\
+Erasure &
+Conditional proof calls, immutable captures, and checked erased updates. &
+Ghost result types alone do not erase argument evaluation.
+Arbitrary conditional algorithms need separate correspondence.\\
+Objects &
+Boxed representations, indexed predicates, and explicit spatial clauses. &
+GC behavior, finalization, allocation failure, and physical memory bounds
+are not proved.\\
+Inheritance &
+Base-model contracts, forgetting functions, and checked slot adapters. &
+Dynamic recovery is trusted; not every resource-valued signature or
+interface is supported.\\
+Arrays and spans &
+Bounded wrappers, indexed operations, borrow/restore, and selected
+fresh-span forms. &
+Generic empty allocation retains an admitted implementation.
+Slice extraction and physical stack behavior have separate limits.\\
+Structs &
+Value records, refinements, and selected explicit ownership protocols. &
+Copying a reference field does not duplicate pointee ownership;
+arbitrary interior byrefs are not covered.\\
+User ownership &
+Plain references, spatial invariants, and checked fractional capabilities. &
+No blanket axiom that arbitrary predicates can be shared or discarded.\\
+Comparers and callbacks &
+Specified interfaces and checked borrowed callback contracts. &
+Arbitrary runtime implementations need not satisfy modeled purity,
+termination, determinism, or algebraic laws.\\
+Exceptions &
+Selected explicit throws, catches, filters, and exceptional contracts. &
+No general finally, environmental failure model, or implicit rollback.\\
+Libraries &
+Typed faces and checked proof libraries. &
+Interface-only operations, platform assumptions, opaque identities,
+user admits, and raw assumptions remain in the trust boundary.\\
+SortedSet &
+Inductive ownership, functional tree contracts, repaired counting,
+and stated caller proofs. &
+Large-tree fallback admitted; specialized TreeSubSet enumerator
+dispatch remains uncovered.\\
+Pet store &
+Legal modeled transactions and inventory conservation. &
+SQL correspondence, initialization, isolation, and acquisition progress
+remain assumptions; UI, authentication, and failure recovery are outside.\\
+Concurrency &
+Pulse shared-resource and history protocols. &
+No general async/await translation or proof of runtime scheduler fairness.\\
+\bottomrule
+\end{longtable}
+
+\subsection{How to read assurance evidence}
+
+A successful functional proof checks the stated specification. A
+mutation that changes increment to a no-op should fail the value
+contract even though the representation remains valid. Removing span
+restoration should fail a resource obligation. Removing the SortedSet
+range test should affect the view proof without invalidating the
+whole-set lookup. These are different failure classes; counting all
+nonzero exits together would obscure them.
+
+Executing generated Pulse provides evidence about source/target
+correspondence on the tested inputs. Executing the actual stock
+SortedSet assembly against the BCL checks a different boundary: preserved
+runtime behavior and erasure. Neither is a proof of all executions.
+Systematic generated differential programs and mutation campaigns are
+useful further work, not measurements claimed here.
+
+Trust review must inspect types, not just keywords. An interface-only
+\code{val} can assert a strong contract without spelling
+\code{assume}; a verified wrapper may depend on it. Conversely, a
+syntactic trust manifest over-approximates some harmless declarations
+while not automatically computing every application's transitive
+assumption closure. Pins, manifests, and cache hygiene make review
+reproducible; they do not independently prove consistency.
+
+\section{Source revisions and evidence record}
+\label{app:evidence}
+
+\paperstatus
+
+\paragraph{Current tool and collections.}
+\code{30e347fb12495fcf0bb84fcd2784d8dcfd5e4ee4}, the head of
+\href{https://github.com/FStarLang/pal-csharp/pull/12}{PAL-C\# PR~12}
+used for this revision of the paper. The PR targets \code{round4};
+the paper's local branch is based directly on its head. It includes
+the earlier counting work and the complete existing SortedSet
+development's migration to ordinary inductive ownership.
+
+\paragraph{Web application and binding extension.}
+\code{68787f0d828dea85434e6ff75eab0c19f3fa17dc}, the earlier
+\code{main} snapshot containing the pet store and \code{Implements}.
+Those commits are not ancestors of the chosen PR~\#12 head.
+The paper describes their interfaces and evidence separately rather
+than claiming a newly integrated and verified release.
+
+\paragraph{Historical counting experiments.}
+\code{9d10c26e07f5abc9b0bf2d86bf0f2c08d8c77a8a}, the revision
+used for the original and buggy-repair negative experiments.
+The pure counting theory remains in the current development, while
+its spatial context has changed. Historical scripts should be run
+at their own source revision.
+
+The sample's upstream runtime base is \code{a69ba15b9c}; the analyzed
+upstream repair head is \code{254919ae80}. Neither is a claim about
+the current shipping .NET version or the present state of the upstream
+pull request. Some repository prose predates the current ownership
+migration; pinned definitions take precedence over those old descriptions.
+
+\subsection{Checks performed while revising the paper}
+
+The PR~\#12 translator was built. The ten selected corpus harnesses
+were stock-compiled and translated: Counter, shapes, array views,
+point structs, exceptions, Swap, sorted insertion sort, user association
+models, open concrete classes, and ordinary ownership/conditional ghosts.
+Their generated output grounds the schematic core displays.
+These checks are not full \fst/Pulse verification runs.
+
+The original draft inspected the pet-store source and recorded proof
+reports at its own revision. Neither this revision nor the original
+draft reran the full collection and application proofs, historical
+negative experiments, or the pet-store stress test. Reported proof
+outcomes are attributed to the recorded developments.
+The current PR's validation record includes full regression and
+SortedSet checks plus actual-assembly runtime comparisons; it is not
+a new benchmark measured by this paper.
+
+\subsection{Reproduction entry points}
+
+With the pinned toolchain available at the relevant checkout:
+\begin{lstlisting}[language=bash]
+make tools
+make -j"$(nproc)" build lib
+make -C test/counter_class -j"$(nproc)"
+make -C test/shape_hierarchy -j"$(nproc)"
+make -C test/array_view -j"$(nproc)"
+make -C test/throw_catch -j"$(nproc)"
+make -C test/runtime_comparison -j"$(nproc)"
+make -C samples/dotnet-runtime/pal/SortedSet -j"$(nproc)"
+\end{lstlisting}
+Follow the sample's documented memory-aware parallelism for large
+proof runs on shared or constrained machines. The normal SortedSet
+\code{all} target includes its dependent proof closure, error sentinel,
+and stock-assembly regression.
+
+At the separate pet-store revision:
+\begin{lstlisting}[language=bash]
+make -C demo/petstore/Verified -j"$(nproc)"
+cd demo/petstore/Web
+dotnet run --urls http://localhost:5077
+# Separately, from demo/petstore:
+python3 scripts/stress.py http://localhost:5077 300 48
+\end{lstlisting}
+The demo has its own verification entry point; the root test gate
+does not implicitly verify it. Stress tests mutate the database and
+must use an isolated instance. They supply runtime evidence about
+the binding boundary, not a proof of SQL correspondence or the UI.

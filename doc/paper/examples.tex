@@ -1,0 +1,211 @@
+\section{Exploring the corpus}
+\label{sec:examples}
+
+The running examples explain the translation; the corpus tests whether
+those ideas remain useful when the program stops looking like a counter.
+We select examples for different lessons: aliasing is a resource issue,
+sorting needs a relation to its input, a user theory can determine the
+specification vocabulary, and an inherited contract limits what a client
+may conclude. Listings are excerpts of the named tests; schematic proof
+states omit local-cell bookkeeping.
+
+\subsection{Swap: a tiny program exposes a real restriction}
+
+\begin{lstlisting}
+[Ensures("x == Old(y)")]
+[Ensures("y == Old(x)")]
+public static void Swap(ref int x, ref int y) {
+    int t = x;
+    x = y;
+    y = t;
+}
+\end{lstlisting}
+This
+\mainref{test/swap/Swap.cs}{L10-L19}{test}
+proves the relation between entry and exit values:
+\[
+\begin{array}{c|l}
+\text{entry}&x\mapsto a\sep y\mapsto b\\
+t=x&x\mapsto a\sep y\mapsto b,\quad t=a\\
+x=y&x\mapsto b\sep y\mapsto b,\quad t=a\\
+y=t&x\mapsto b\sep y\mapsto a .
+\end{array}
+\]
+The target introduces erased entry contents and existential exit
+contents, then proves the two equalities. The frame rule explains why
+writing \(x\) does not change \(y\).
+
+But \code{Swap(ref z, ref z)} is legal \cs. This particular aliased
+program even has harmless behavior. It nevertheless does not satisfy
+the generated two-full-cell precondition. A verification fragment can
+reject a safe program because its resource contract cannot express the
+needed sharing pattern; it must not instead duplicate permission to make
+the proof go through. Fractional read aliases, exercised separately by
+\mainref{test/frac_alias/FracAlias.cs}{L1}{frac_alias}, are a different case.
+
+\subsection{Insertion sort: why sortedness is not enough}
+
+The
+\mainref{test/insertion_sort_sorted/InsertionSortSorted.cs}{L56-L105}{stronger insertion-sort test}
+has all three essential postconditions:
+\begin{lstlisting}
+[Ensures("Contents(a).Length == Old(Contents(a)).Length")]
+[Ensures("SortedSpec.Sorted(Contents(a), 0, Contents(a).Length)")]
+[Ensures("IsPermutation(Contents(a), Old(Contents(a)))")]
+public static void InsertionSort(int[] a) { /* annotated loops */ }
+\end{lstlisting}
+Sortedness alone would permit replacing every element by zero. The
+permutation clause connects the result to the input, including
+multiplicities. Conversely, permutation alone would accept an unchanged
+unsorted array. The corpus deliberately contains a smaller
+\code{insertion_sort} regression for permutation and this stronger test
+for the combined functional guarantee.
+
+The executable inner loop is familiar:
+\begin{lstlisting}
+int key = a[i];
+int j = i - 1;
+while (j >= 0 && a[j] > key) {
+    // Loop invariants are described below.
+    SeqLemmas.UpdShiftIsPermutation(a, j, key);
+    a[j + 1] = a[j];
+    // Pure assertions re-establish the sorted-run facts.
+    j--;
+}
+a[j + 1] = key;
+\end{lstlisting}
+During the loop, the physical array temporarily contains a duplicated
+element and lacks the saved \code{key}. Demanding that the physical
+array itself remain a permutation would be the wrong invariant.
+Instead define its \emph{virtual contents}
+\[
+V=s[j+1\leftarrow key].
+\]
+The invariant states \(\mathsf{Permutation}(V,s_0)\), where \(s_0\)
+is the method's entry sequence. The local \code{key} logically fills
+the hole that the algorithm is moving.
+
+Sortedness needs four further facts: the run \([0,j+1)\) is sorted;
+the run \([j+2,i+1)\) is sorted; all elements in the latter exceed
+\code{key}; and every element of the former is at most every element
+of the latter. Together with \(-1\le j<i<|s|\), these explain both
+why the next shift is safe and why inserting the key on exit yields
+a sorted prefix of length \(i+1\). The final store makes the physical
+array equal to its virtual contents.
+
+The one library lemma used for the permutation step is exposed as
+an ordinary conditional proof call:
+\begin{lstlisting}
+[Lemma]
+[Requires("0 <= j && j + 1 < Contents(a).Length")]
+[Ensures("IsPermutation(SetAt(Contents(a), j + 1, x), " +
+    "SetAt(SetAt(Contents(a), j + 1, Contents(a)[j]), j, x))")]
+[PulseBody("Pulse.Lib.CSharp.Seq.upd_shift_is_permutation " +
+           "$(a) (I32.v $(j)) $(x)")]
+[System.Diagnostics.Conditional("PAL")]
+public static void UpdShiftIsPermutation(int[] a, int j, int x) { }
+\end{lstlisting}
+It states a reusable sequence fact, not a theorem about this named
+sorting routine. The translator neither recognizes insertion sort nor
+synthesizes a sorting proof. The annotation supplies the intermediate
+facts, and Pulse/\fst\ check their use.
+
+Even initialization is instructive. The outer index starts at one.
+For an empty array, \(i\le|s|\) would be false before the first guard;
+the actual invariant avoids that assumption. The specification
+predicates are total, with valid-index conditions inside their
+quantifiers. This is a small example of a specification being designed
+to fit \emph{all} source executions in its domain.
+
+\subsection{An association list with a user-defined model}
+
+Return to \code{SpecAssoc} from Section~\ref{sec:core}. A recursive
+\code{Pair} object stores a key, value, and nullable next reference.
+Its model is the user's \code{UserAssoc.assoc}, not a compiler-defined
+list datatype. Null corresponds to \code{Empty}; a non-null node
+corresponds to \code{Entry(key,value,tail)} through its \code{SpecCtor}
+bindings.
+
+The corpus's
+\mainref{test/user_spec_type/Assocs.cs}{L60-L81}{lookup}
+is a direct recursive \cs\ traversal:
+\begin{lstlisting}
+[Ensures("Result == m.Map.Get(key, 0)")]
+[Decreases("m.Map")]
+public static int Get([Frac("p")] Pair? m, int key) {
+    if (m == null) { return 0; }
+    if (m.key == key) { return m.val; }
+    return Get(m.next, key);
+}
+\end{lstlisting}
+The mathematical lookup has the same three cases: the empty model
+returns the fallback; a matching head returns its value; otherwise it
+recurses into the tail. The null test lets the proof expose the
+appropriate model constructor. In the recursive branch the tail model
+is structurally smaller, justifying \code{Decreases}. The fractional
+resource is returned unchanged.
+
+This is functional correctness against a \emph{user's} mathematical
+definition. The equally direct \code{Set} method proves
+\[
+\mu'=\mathsf{UserAssoc.set}(\mu,key,x),
+\]
+preserving the keys and updating the first matching value if present.
+Its constructor rule has two pure arguments and one recursive argument;
+there is no fixed ``list versus tree'' enumeration in the compiler that
+the user must extend.
+
+The specification face's throwing \cs\ stubs are not the implementation
+being proved. They bind pure \fst\ operations used only in contracts and
+erased proof contexts. The executable \code{Get} above is the program
+translated and checked. This separation is the practical meaning of
+extensibility with a theory library.
+
+\subsection{Open classes: preserve the contract, not a visible body}
+
+The
+\mainref{test/open_concrete/Account.cs}{L23-L60}{Account}
+example is closer to everyday object-oriented code than an abstract root:
+\begin{lstlisting}
+// Account is instantiable and has a protected balance field.
+[Frac("p")]
+[Ensures("0 <= Result && Result <= 100")]
+public virtual int Fee() { return 0; }
+
+// In Premium : Account:
+public override int Fee() { return 5; }
+
+// In Gold : Premium:
+public override int Fee() { return 10; }
+\end{lstlisting}
+All three implementations satisfy the base contract. A client reasoning
+through that contract can conclude the result lies in the range; it
+cannot conclude zero merely because the base body is visible.
+The class's nonvirtual \code{Deposit} has an exact balance-update
+contract, which remains usable by subclasses.
+
+The \mainref{test/open_concrete/Premium.cs}{L1}{derived classes}
+inherit the field and model; their base-constructor chain initializes
+one object, not a separately owned base object. Normalization replicates
+the necessary inherited implementation while preserving the virtual
+contract boundary. This tests that the formal base/leaf presentation is
+a useful target for ordinary source idioms, not a demand that every
+user redesign an API around abstract classes.
+
+\subsection{A useful rejection is part of the capability}
+
+The corpus includes programs that compile as \cs\ and translate
+successfully but must fail a particular proof obligation. A missing
+permission, false postcondition, or incorrect ghost update should fail
+for that reason, not because the parser stopped earlier.
+The conditional-ghost tests introduced with ordinary ownership check
+both sides of erasure: accepted captures and erased updates, and
+rejection of informative targets, effectful captures, ghost-to-runtime
+leaks, and fractional writes.
+
+This complements successful examples. Positive proofs show that the
+interfaces are expressive enough for selected programs; negative tests
+challenge whether those same interfaces actually enforce the intended
+boundaries. Executable comparison then asks a different question:
+whether the original \cs\ and the translated program behave alike.
+Appendix~\ref{sec:assurance} describes these independent assurance layers.

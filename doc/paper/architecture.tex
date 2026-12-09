@@ -1,0 +1,187 @@
+\section{Engineering guide: from annotations to checked Pulse}
+\label{sec:architecture}
+
+The main text follows the programs. This appendix follows the tool,
+showing where the design is implemented, how to inspect its output, and
+how to challenge the correspondence between the executable and verified
+paths. It describes PR~\#12 at the pinned revision, with the pet-store
+binding extension identified separately.
+
+\subsection{Two paths, not two implementations}
+
+\begin{center}
+\begin{tabular}{c}
+Annotated \cs\ source\\
+\(\swarrow\hspace{5cm}\searrow\)\\
+Stock \cs\ compiler \hspace{1.5cm} Roslyn loading and specification binding\\
+.NET execution \hspace{2.7cm} Source-like IR\\
+\hspace{5.4cm}\(\downarrow\)\\
+\hspace{4cm} Normalize, check, emit Pulse\\
+\hspace{5.4cm}\(\downarrow\)\\
+\hspace{4cm} Pulse checking and \fst\ proofs
+\end{tabular}
+\end{center}
+
+The verification compilation defines \code{PAL}. Conditional proof
+calls are visible to the translator; the ordinary compiler omits their
+calls and argument evaluation without that symbol. The two paths must
+therefore agree on executable behavior after the specified erasure.
+Changing the algorithm under \code{\#if PAL} would invalidate this
+argument unless separately justified. The current SortedSet cleanup
+uses shared executable bodies and checked ghost-update forms for this
+reason.
+
+Pulse supplies the resource logic and its frame discipline.
+The translator is not an independent separation-logic solver: it emits
+programs that the Pulse checker must accept. Pure obligations are
+discharged by \fst\ and its SMT automation. A source contract can be
+well-typed, successfully translated, and still false.
+
+\subsection{Binding specifications}
+
+A contract is a string because attribute arguments must be constants
+in \cs. \code{SpecBinder} builds typed shims with the relevant receiver,
+parameters, models, and specification names in scope. Roslyn parses
+and resolves them. The front end then lowers the bound expression in
+specification mode; it does not perform textual name replacement.
+Mapped locations point an error back into the original contract string.
+
+This shares symbol identity, overload resolution, and type information
+with the host compiler. It does not equate the executable and
+mathematical readings of every expression. \code{SpecEmitter} is
+responsible for the latter, including machine-integer projections and
+entry/post-state environments.
+
+\subsection{Responsibilities in the middle and back end}
+
+The IR preserves fields, assignments, calls, loops, branches, and source
+locations. Normalization makes structural changes such as loop
+normalization and representation-window organization. It does not
+replace an imperative sorting loop by a pure sort.
+
+\code{MethodPlan} computes value and ghost binders, input/output
+ownership, and the interpretation of names in contracts.
+\code{CodeEmitter} handles executable statements and ordered evaluation.
+\code{PulseEmitter} assembles modules and class predicates;
+\code{HierarchyEmitter} constructs the dependent dispatch packages;
+\code{RecursiveEmitter} handles recursive object encodings.
+Ordinary inductive SortedSet ownership instead lives in application
+libraries and enters through generic spatial clauses.
+
+The following map gives entry files rather than unstable internal
+line numbers. Each link is pinned to the source revision.
+\begin{longtable}{@{}L{0.24\linewidth}L{0.42\linewidth}L{0.27\linewidth}@{}}
+\toprule
+Design concern & Implementation entry & Example or check\\
+\midrule
+\endhead
+Host compilation &
+\mainref{src/Pal.Compiler/Frontend/Loader.cs}{L1}{Frontend/Loader.cs} &
+\mainref{test/build-cs.sh}{L1}{stock compiler gate}\\
+Typed specifications &
+\mainref{src/Pal.Compiler/Frontend/SpecBinder.cs}{L1}{Frontend/SpecBinder.cs} &
+\mainref{test/diagnostics/Makefile}{L1}{diagnostics}\\
+IR and normalization &
+\mainref{src/Pal.Compiler/Ir/Ir.cs}{L1}{Ir/Ir.cs};
+\mainref{src/Pal.Compiler/Passes/Normalize.cs}{L1}{Passes/Normalize.cs} &
+\mainref{test/break_continue/Makefile}{L1}{break/continue}\\
+Contract assembly &
+\mainref{src/Pal.Compiler/Emit/MethodPlan.cs}{L1}{Emit/MethodPlan.cs} &
+\mainref{test/counter_class/Counter.cs}{L1}{Counter}\\
+Mathematical expressions &
+\mainref{src/Pal.Compiler/Emit/SpecEmitter.cs}{L1}{Emit/SpecEmitter.cs} &
+\mainref{test/spec_division/Makefile}{L1}{signed division}\\
+Evaluation order &
+\mainref{src/Pal.Compiler/Frontend/ExprLowerer.cs}{L1}{Frontend/ExprLowerer.cs};
+\mainref{src/Pal.Compiler/Emit/CodeEmitter.cs}{L1}{Emit/CodeEmitter.cs} &
+\mainref{test/step_once/StepOnce.cs}{L1}{single evaluation}\\
+Class predicates &
+\mainref{src/Pal.Compiler/Emit/PulseEmitter.cs}{L1}{Emit/PulseEmitter.cs} &
+\mainref{test/nested_class/Makefile}{L1}{nested owners}\\
+Inheritance &
+\mainref{src/Pal.Compiler/Emit/HierarchyEmitter.cs}{L1}{Emit/HierarchyEmitter.cs};
+\mainref{src/Pal.Compiler/Frontend/OpenClasses.cs}{L1}{Frontend/OpenClasses.cs} &
+\mainref{test/shape_hierarchy/Shape.cs}{L1}{Shape};
+\mainref{test/open_concrete/Account.cs}{L1}{Account}\\
+User models &
+\mainref{src/Pal.Compiler/Emit/RecursiveEmitter.cs}{L1}{Emit/RecursiveEmitter.cs} &
+\mainref{test/user_spec_type/SpecAssoc.cs}{L1}{SpecAssoc}\\
+Array representation &
+\mainref{pulse/Pulse.Lib.CSharp.Array.Base.fst}{L1}{CSharp.Array.Base} &
+\mainref{test/runtime_comparison/run.sh}{L1}{execution and refusals}\\
+Span protocols &
+\mainref{pulse/Pulse.Lib.CSharp.Span.fsti}{L1}{CSharp.Span} &
+\mainref{test/array_view/ArrayViews.cs}{L1}{ArrayViews};
+\mainref{test/span_struct/SpanStructs.cs}{L1}{wrappers}\\
+Exceptions &
+\mainref{src/Pal.Compiler/Frontend/FrontendPass.cs}{L1}{Frontend/FrontendPass.cs};
+\mainref{src/Pal.Compiler/Emit/CodeEmitter.cs}{L1}{Emit/CodeEmitter.cs} &
+\mainref{test/throw_catch/Throwing.cs}{L1}{Throwing}\\
+Generic ownership &
+\mainref{pulse/Pulse.Lib.CSharp.Ownership.fst}{L1}{CSharp.Ownership} &
+\mainref{test/inductive_owner/Owner.cs}{L1}{Owner}\\
+Ghost erasure &
+\mainref{src/Pal.Annotations/Pal.cs}{L1}{Pal intrinsics};
+\mainref{src/Pal.Compiler/Frontend/ExprLowerer.cs}{L1}{ExprLowerer} &
+\mainref{test/inductive_owner/ConditionalGhost.cs}{L1}{conditional updates}\\
+Inductive tree ownership &
+\mainref{samples/dotnet-runtime/pal/SortedSet/SortedSetInductive.Ownership.fst}{L1}{SortedSetInductive.Ownership} &
+\mainref{samples/dotnet-runtime/pal/SortedSet/SortedSetInductive.StateCases.fst}{L1}{stale-state cases}\\
+External bindings (app revision) &
+\appref{src/Pal.Compiler/Frontend/FrontendPass.cs}{L2728-L2768}{Implements lowering} &
+\appref{test/implements_binder/Makefile}{L1}{binding checks}\\
+Webapp (app revision) &
+\appref{demo/petstore/Verified/Db.cs}{L1}{Verified/Db.cs};
+\appref{demo/petstore/Verified/PetStoreDb.fst}{L1}{PetStoreDb.fst} &
+\appref{demo/petstore/Verified/Ops.cs}{L1}{Ops.cs}\\
+\bottomrule
+\end{longtable}
+
+\subsection{Inspecting a translation and its failures}
+
+Build the tool, then translate a small example into a separate directory:
+\begin{lstlisting}[language=bash]
+dotnet build Pal.slnx
+src/Pal.Tool/bin/Debug/net10.0/palcs \
+  -o /path/to/counter-output test/counter_class/Counter.cs
+\end{lstlisting}
+Typical output includes \code{Class_Counter} for the representation,
+\code{Let_*} modules for specification definitions, and
+\code{Func_Counter_Increment} for executable code. Inspect the generated
+contract before debugging its proof: does it own the intended resources,
+and does its postcondition state the desired result?
+
+The well-formedness pass diagnoses unsupported forms.
+\code{TranslationErrors.fst} is a deliberately failing sentinel when
+translation is incomplete, preventing a partial set of successful
+modules from masquerading as a verified program.
+\code{source_range_info.json} and \code{line_map.json} preserve provenance;
+\code{palcs report} maps verifier locations back to \cs. It translates
+locations, not verdicts, and the harness uses \code{pipefail} to retain
+the verifier's exit status. The IDE analyzer uses the same compiler
+passes rather than a second definition of supported code.
+
+For a harness, \code{make -C test/counter_class cs translate} checks
+stock compilation and translation only. Its \code{verify} target also
+requires the pinned \fst/Pulse toolchain and checks the generated
+modules. Referenced verification units form a dependency graph; their
+manifests identify the declarations already supplied by dependencies.
+The normal build orders those units and checks their separate error
+sentinels. A zero-diagnostic translation is not a substitute for that
+verification step.
+
+\subsection{Extending the library before extending the compiler}
+
+When a new example needs mathematical facts, first supply an \fst\
+theory, a \code{SpecType}/\code{SpecOp} face, and checked lemma bindings.
+When it needs a resource protocol, supply a spatial predicate and
+checked ghost operations that consume and return it. When sharing is
+needed, supply actual fractional capabilities, not an assumed blanket
+sharing law. An example-specific branch in the compiler is not a valid
+substitute for these library definitions.
+
+Only a new source-language form calls for a new lowering rule. Its
+engineering obligations include evaluation order, normal and exceptional
+resource flow, source locations, rejection behavior, and compatibility
+with erasure. Independently written variants, positive proofs, and
+negative tests should exercise that rule through different programs.

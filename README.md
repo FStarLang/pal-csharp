@@ -201,6 +201,7 @@ F\* and so reports a regression in minutes rather than after a verification run.
 | [`doc/surface_syntax.md`](doc/surface_syntax.md) | What you write: contracts, loops, ownership, `[Spec]`, `[Lemma]`, `Ghost<T>`, raw Pulse — start here |
 | [`doc/translation.md`](doc/translation.md) | The translation scheme, rule by rule — the specification of the emitter, and the anti-contortion discipline that keeps it compositional |
 | [`doc/internals.md`](doc/internals.md) | How the translator is built: the pipeline, spec-string binding, the IR, the emitters, the test harness |
+| [`doc/paper/pal-csharp.pdf`](doc/paper/pal-csharp.pdf) ([source and build](doc/paper/README.md)) | Example-led technical paper: contracts and ownership, a concrete featherweight translation, language features, SortedSet, and the pet store; engineering guide in Appendix A |
 
 ## Design in one paragraph
 

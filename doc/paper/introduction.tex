@@ -1,0 +1,171 @@
+\section{Introduction: ordinary programs, explicit guarantees}
+\label{sec:introduction}
+
+What would it take to verify a \cs\ library without rewriting its algorithms
+in a verification language? What if its correctness argument needs more
+than assertions over integers---ownership of a mutable graph, a
+mathematical theory of ordered sets, or a protocol for concurrent database
+transactions? \pal, invoked through the \code{palcs} tool, addresses these
+questions by translating annotated \cs\ into Pulse. Pulse supplies
+concurrent separation logic; \fst\ supplies dependent types, mathematical
+definitions, and proofs~\cite{pulse}. The programmer can extend the
+verification vocabulary with libraries in those languages rather than
+waiting for a new hard-coded theory in the translator.
+
+The executable program remains \cs. Attributes state contracts and relate
+private representations to public logical models. Proof calls justify
+steps the automatic prover cannot discover on its own. Conditional
+compilation removes the execution of those calls, including their
+arguments, from the stock program. Verification checks the translated
+implementation, not a handwritten algorithm offered in place of it.
+
+\subsection{A first example: what does incrementing a counter prove?}
+
+Consider this shortened version of the corpus's
+\mainref{test/counter_class/Counter.cs}{L18-L89}{Counter}.
+The executable state is one private machine integer. The specification
+state is a mathematical integer:
+\begin{lstlisting}
+using PalLang;
+
+[Invariant("count >= 0")]
+public sealed class Counter {
+    private int count;
+
+    [Model, Refine("Result >= 0")]
+    private SpecInt Model => count;
+
+    [Spec]
+    public SpecInt Value => Model;
+
+    [Ensures("@this.Value == 0")]
+    public Counter() { count = 0; }
+
+    [Requires("@this.Value < 2147483647")]
+    [Ensures("@this.Value == Old(@this.Value) + 1")]
+    public void Increment() { count = count + 1; }
+
+    [Ensures("Result == @this.Value")]
+    public int Get() { return count; }
+}
+\end{lstlisting}
+The annotations answer different questions. \code{Invariant} says what
+must hold of the private field at public boundaries. \code{Model} says
+what that representation means. \code{Value} lets clients talk about
+that meaning without naming \code{count}. The refinement exposes
+nonnegativity to clients even when the representation is hidden.
+The spelling \code{@this} names the receiver inside a contract string.
+
+The postcondition of \code{Increment} is deliberately more informative
+than ``the counter is still nonnegative.'' It says that the new abstract
+value is exactly one greater than the entry value. Thus a client can
+construct a counter, increment it, and conclude that \code{Get()} returns
+one, using only the three contracts. A body that leaves the field
+unchanged would preserve the invariant but fail the increment contract.
+A body that adds two would fail for the same reason.
+
+The upper-bound precondition is equally significant. \code{SpecInt}
+arithmetic is mathematical; the field update is an \code{Int32}
+operation. Proving the update requires showing that it is representable.
+The tool does not quietly treat a possibly overflowing machine addition
+as mathematical addition. Here the precondition and invariant together
+supply exactly the needed bounds.
+
+One guarantee is not written as a Boolean clause: the method must have
+permission to access the object. The translation supplies an ownership
+predicate alongside its value contract. Mutating the counter requires full
+permission; reading can use a fraction. Copying the reference does not
+copy that permission. This is the entry point to separation logic, and
+to reasoning about larger heaps and sharing. It is not an assertion that
+this unsynchronized counter is automatically thread-safe.
+
+\subsection{The capabilities, and the boundary}
+
+The same design scales beyond scalar fields. The following is a guide
+to the supported verification fragments, not a promise to accept every
+program using the corresponding \cs\ keyword.
+
+\begin{center}
+\begin{tabularx}{\linewidth}{@{}L{0.22\linewidth}XX@{}}
+\toprule
+Capability & What the programmer can express & Important boundary\\
+\midrule
+Objects and inheritance &
+Models, representation invariants, mutable fields, constructors,
+overrides, virtual calls, and open concrete classes. &
+Clients need ownership and behavioral contracts; arbitrary reflection
+and unrestricted downcasts are not modeled.\\
+Arrays and spans &
+Sequence-valued contents, indexed updates, borrowed windows,
+restoration, and selected fresh-span forms. &
+Overlapping writable aliases need a valid resource protocol;
+borrow lifetimes are not inferred.\\
+Structs and generics &
+Value records, refinements, parametric algorithms, and selected
+resource-bearing wrappers and collection interfaces. &
+Not the full CLR type system, arbitrary interface dispatch,
+or every interior-reference pattern.\\
+Exceptions &
+Explicit throws, exceptional contracts, ordered catches, pure filters,
+and rethrow. &
+No general \code{finally}; restrictions apply to exits across a
+\code{try}. Not every CLR failure is modeled.\\
+Proof libraries &
+User-defined model types, pure functions, lemmas, spatial predicates,
+and checked ghost programs in \fst/Pulse. &
+An admitted lemma or an external model binding remains an explicit
+trust obligation.\\
+Concurrency &
+Contracts over shared resources and user-supplied lock/history
+protocols, as in the pet store. &
+No general \code{async}/\code{await} translation; no automatic model of
+all .NET schedulers or synchronization APIs.\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+These boundaries are part of the verification interface. An unsupported
+source form should be rejected, not assigned a convenient meaning.
+A supported operation may instead require a safety precondition; for
+example, excluding a null dereference is different from proving its CLR
+exceptional behavior. Section~\ref{sec:extensions} makes several of these
+distinctions concrete.
+
+\subsection{Contributions and route through the paper}
+
+This report presents four contributions:
+\begin{enumerate}
+\item \textbf{A design and implementation of a \cs\ verification framework}
+      that connects object-oriented executable code to concurrent
+      separation logic and to extensible \fst/Pulse theories.
+\item \textbf{A semi-formal account of the translation} through a
+      featherweight \cs\ language, with each central rule explained by
+      an annotated source example and its target proof obligations.
+\item \textbf{A corpus of example programs and adversarial tests}
+      demonstrating functional contracts, ownership, language features,
+      library extensibility, and meaningful proof failures.
+\item \textbf{Two substantial case studies}: verification of .NET core
+      collections, including finding and fixing bugs in SortedSet, and an
+      end-to-end web application whose verified business core composes
+      with a concurrent database model.
+\end{enumerate}
+
+Section~\ref{sec:core} develops the counter into an account of objects,
+specifications, and method calls, then uses shapes to explain inheritance
+and dispatch. Section~\ref{sec:extensions} adds arrays, spans, structs,
+and exceptions. Section~\ref{sec:examples} explores further examples.
+Section~\ref{sec:sortedset} presents the collection case study.
+Section~\ref{sec:petstore} develops the pet store's concurrent transaction
+proof, and Section~\ref{sec:application} explains the end-to-end ASP.NET
+and SQL application around it. The engineering pipeline, implementation map, and practical
+assurance machinery are collected in Appendix~\ref{sec:architecture};
+they support the design rather than precede the reader's understanding
+of it.
+
+Our argument is not that target verification alone establishes source
+correctness. It is that the mapping is inspectable, the interesting
+mathematics and ownership protocols are checked as libraries, and both
+semantic mismatches and weak contracts can be challenged by executable
+comparisons and negative tests. The case studies make the remaining
+assumptions visible. We do not claim a mechanized soundness theorem for
+the whole compiler.

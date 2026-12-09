@@ -1,0 +1,425 @@
+\section{Case study: .NET collections and the SortedSet proof}
+\label{sec:sortedset}
+
+Real collection code tests more than an algorithm's mathematical idea.
+It has cached counts, version counters, views, enumerators, helper
+objects, and callbacks. The .NET case study annotates collection source
+at its upstream paths and checks it in place. The corpus spans selected
+operations of lists, queues, stacks, hash tables, ordered dictionaries,
+priority queues, and tree-based sets and dictionaries. The coverage is
+operation-specific: it is not a proof of every overload, external
+comparer, or interface implementation in the BCL.
+
+We focus on SortedSet for two reasons. Its current ownership proof shows
+how a substantial object-oriented implementation can use user-defined
+Pulse predicates without specialized tree logic in the compiler. Its
+counting helper then shows why functional specifications matter: a
+memory-safe bitmap can still compute the wrong answer, and a repair
+correct for a whole set can be wrong for a view.
+
+\subsection{From a counter's invariant to a tree owner's invariant}
+
+The current development uses ordinary inductive ownership. Its source
+declaration begins, in excerpt:
+\begin{lstlisting}
+[Invariant("SortedSetOwnership.Owner(root, ownershipState, " +
+           "Pal.Permission())")]
+public partial class SortedSet<T> {
+    private Node? root;
+    private IComparer<T> comparer;
+    private int count;
+    [Wrapping] private int version;
+    // Erased ownershipState and model declarations follow.
+}
+\end{lstlisting}
+Compare this with the counter. The translator still owns the holder's
+raw record and relates it to a model. The difference is that its
+invariant includes an explicit spatial clause supplied by a library.
+Nodes are \code{[Plain]} references: the pointer value itself does not
+grant permission to read or write a node.
+
+The library uses pointer-labelled mathematical trees. If
+\(t=\mathsf{Node}(\ell,k,color,l,r)\), its ownership equation is,
+schematically,
+\[
+\begin{split}
+\mathsf{owns}(\mathsf{Leaf},p)&=\emp,\\
+\mathsf{owns}(t,p)&=
+ \ell\mapsto_p\{Item=k,Color=color,Left=\mathsf{top}(l),
+                                      Right=\mathsf{top}(r)\}\\
+ &\qquad\sep\mathsf{owns}(l,p)\sep\mathsf{owns}(r,p).
+\end{split}
+\]
+This is a recursive Pulse definition, not a new translation rule.
+The owner also retains detached resources, so its erased state
+contains an active tree and a retained component. The latter can
+describe a removed node's actual record, a detached forest, or an
+otherwise retained boxed holder. Checked sharing and gathering traverse
+these predicates; they do not assume that any user predicate can be split.
+
+Why not model just the reachable tree? A stale enumerator's
+\code{Current} does not perform a version check and can name a removed
+node. Its links can still point into a live subtree that later changes.
+A frozen snapshot of the removed subtree would give the wrong meaning
+to that read. The current-state observation therefore covers active
+\emph{and retained} nodes and their current links. A bounded traversal
+defines what is observed even for stale links, missing entries, or cycles.
+The correspondence proofs connect this observation to the previous
+state-wide semantics without converting ownership into a flat region.
+This is preservation of an existing contract, not strengthening it with
+a convenient freshness requirement.
+
+\paragraph{A rotation is still ordinary field updates.}
+The actual node method contains:
+\begin{lstlisting}
+public Node RotateLeft() {
+    Node child = Right!;
+    Right = child.Left;
+    child.Left = this;
+    return child;
+}
+\end{lstlisting}
+Its explicit contract requires the raw records of \code{this} and
+its non-null right child at full permission. Let those records be
+\(r_x,r_y\), with \(y=r_x.Right\). Its postcondition returns exactly
+\[
+x\mapsto_1 r_x[Right:=r_y.Left]\sep
+y\mapsto_1 r_y[Left:=x],
+\qquad result=y.
+\]
+These are the same field rules used by Counter. A higher-level library
+proof opens a tree context, supplies the two records, and reconstructs
+the rotated inductive predicate afterward. Ordering and red-black
+properties are separate mathematical obligations; the field contract
+alone does not prove them.
+
+Insertion, deletion, cloning, and view traversal use checked variants
+of this open/change/restore pattern. A read trade retains the capability
+to restore the owner after exposing one cell. Moving a temporary
+collection's tree into another holder accounts for the old forests,
+retired nodes, and holder cell instead of dropping an unaccounted
+resource. The runtime algorithms remain iterative where the originals
+were iterative; recursion in the ghost ownership proofs does not add
+a runtime traversal.
+
+The current code keeps one shared executable body. Conditional lemmas,
+\code{Pal.Capture}, and \code{Pal.UpdateGhost} erase proof execution;
+the ownership-state field uses the field/property conditional pattern
+from Section~\ref{sec:core} to preserve CLR layout. The library
+\mainref{samples/dotnet-runtime/pal/SortedSet/SortedSetInductive.Ownership.fst}{L94-L140}{ownership equations}
+and the
+\mainref{samples/dotnet-runtime/src/libraries/System.Collections/src/System/Collections/Generic/SortedSet.cs}{L3649-L3663}{rotation contract}
+make this division concrete.
+
+\subsection{The object invariant and the observable question}
+
+A set models a tree \(t\), comparer \(c\), count, and version, together
+with labelled-tree and observation information needed by its ownership
+protocol. Its refined model requires strictly sorted keys under
+\(c\), red-black coloring, and \(\mathit{Count}=\mathsf{size}(t)\).
+The inductive predicate relates the physical links to that tree. Strict
+ordering supplies one representative per comparer-equivalence class:
+\(x\sim_c y\) means \(\mathsf{compare}_c(x,y)=0\), not necessarily
+ordinary value equality.
+
+A \code{TreeSubSet} is a live range view. Its root is the first in-range
+node reached by a search from the underlying root. The subtree at that
+node is \emph{not trimmed}: descendants can lie outside the view.
+Consequently, a view has both a search tree and an admission predicate
+\(\mathit{ok}\). For a whole set, \(\mathit{ok}(x)=\mathsf{true}\); for a
+view, \(\mathit{ok}(x)\) means that \(x\) lies within its active bounds.
+The view contract requires coherence with the underlying tree and a
+correct cached count. Wrapping version counters do not imply an unlimited
+history-based freshness guarantee.
+
+Let \(K\) be the strictly sorted key sequence of the underlying set and
+\(O\) the input sequence. Define
+\begin{align}
+F(K,O)&=
+ \#\{k\in K\mid\mathit{ok}(k)\land
+                         \exists x\in O.\ x\sim_c k\},\label{eq:found}\\
+U(K,O)&=
+ \#\{j<\len{O}\mid
+       \neg(\mathit{ok}(O[j])\land\exists k\in K.\ O[j]\sim_c k)\}.
+\label{eq:unfound}
+\end{align}
+\(F\) counts distinct admitted keys, while \(U\) counts input
+\emph{occurrences}. Duplicate found items must not increment \(F\).
+Admission respects comparer equivalence, a premise supplied by the
+range theory.
+
+The actual exported counting contract is deliberately weaker than
+returning both exact counts. For returned fields \(u,v\) and flag \(b\)
+(\code{returnIfUnfound}), it states
+\[
+v\ge0,\qquad (v>0)\Longleftrightarrow U(K,O)>0,\qquad
+(\neg b\lor v=0)\Longrightarrow u=F(K,O).
+\tag{Count}
+\label{eq:countcontract}
+\]
+It requires \(\len{O}\le\mathsf{Int32.MaxValue}\).
+The helper may stop at the first unfound input when \(b\) is true.
+Moreover, the empty-set branch examines at most one input even when
+\(b\) is false: it returns \(u=0\) and a zero/nonzero indicator.
+Thus \emph{even without requested early exit}, the public contract does
+not promise \(v=U(K,O)\). This detail matters when stating exactly
+what was proved.
+
+\impl{
+\mainref{samples/dotnet-runtime/pal/SortedSet/SortedSetCount.fst}{L185-L233}{found/unfound/index_of/lookup_ok}
+define the mathematical interface.
+\mainref{samples/dotnet-runtime/src/libraries/System.Collections/src/System/Collections/Generic/SortedSet.cs}{L2937-L2970}{counting contracts and empty case}
+state the set/view guarantees.}
+
+\subsection{The bitmap and the main loop invariant}
+
+\code{InternalIndexOf} returns a heap-style breadth-first position:
+root \(0\), left child \(2k+1\), right child \(2k+2\), or \(-1\)
+if absent. This is an address in a complete-tree layout, not a dense
+rank among the existing nodes.
+For search tree \(t_r\), define the intended lookup
+\[
+\mathsf{idx}(x)=
+\begin{cases}
+\mathsf{heapIndex}(t_r,x,0)&\mathit{ok}(x),\\
+-1&\text{otherwise}.
+\end{cases}
+\]
+The lookup invariant states that admitted inputs are found in \(t_r\)
+exactly when represented in \(K\).
+Positions identify equivalence classes: whenever \(\mathsf{idx}(x)\ge0\),
+\(\mathsf{idx}(y)=\mathsf{idx}(x)\) iff \(y\sim_c x\).
+
+Let \(W\) be the bitmap's integer words and \(B=\mathsf{bits}(W)\) its
+Boolean interpretation, of length \(32\len{W}\). After processing
+prefix \(O_i=O[0:i]\), the essential invariant is
+\begin{align}
+J(i,B,u,v)\ \triangleq\;&0\le i\le\len{O}\ \land\
+                 u=F(K,O_i)\ \land\ v=U(K,O_i)\nonumber\\
+ &{}\land\ \forall p<\len{B}.\
+        B[p]\Longleftrightarrow\exists x\in O_i.\ \mathsf{idx}(x)=p .
+\label{eq:countinv}
+\end{align}
+It is accompanied by lookup correctness, a bound placing every
+nonnegative search position in the bitmap, stable comparer and range
+bounds, and machine-counter bounds \(0\le u,v,\ u+v\le i\).
+Ownership of the set/view, enumerable state, and bitmap words supplies
+the spatial part of the loop invariant.
+
+The executable counting step, with proof calls and the unreachable
+growth arm suppressed, is:
+\begin{lstlisting}
+int index = IsWithinRange(item) ? InternalIndexOf(item) : -1;
+if ((uint)index < (uint)indexLimit) {
+    if (!bitHelper.IsMarked(index)) {
+        bitHelper.MarkBit(index);
+        uniqueFoundCount++;
+    }
+}
+else if (index < 0) {
+    unfoundCount++;
+    if (returnIfUnfound) { break; }
+}
+\end{lstlisting}
+The mathematical invariant now has a visible job: connect this bit
+test and these two increments to distinct keys and unfound occurrences.
+The full source invariant distinguishes continuing and broken loops.
+While continuing, it maintains \(J\), and \(b\Rightarrow v=0\).
+After an early break it instead records
+\(b\land v>0\land U(K,O)>0\).
+This preserves exactly the information the postcondition needs without
+pretending that the unvisited suffix has been counted.
+
+\subsection{Why one iteration works}
+
+Initially all bits are clear, \(i=u=v=0\), and \(J\) follows.
+For the next \(x=O[i]\), let \(p=\mathsf{idx}(x)\).
+There are three cases.
+
+\begin{enumerate}
+\item \(p\ge0\) and \(B[p]\) is false. Position/equivalence correspondence
+      and the bit invariant show that no equivalent admitted key has been
+      encountered. Setting bit \(p\) and incrementing \(u\) extends
+      \eqref{eq:countinv} to \(i+1\).
+\item \(p\ge0\) and \(B[p]\) is true. An equivalent key has already been
+      encountered. Leaving both counts and the bitmap unchanged gives
+      the correct counts for the longer prefix.
+\item \(p<0\). The item is unfound. Increment \(v\), leaving the bitmap
+      and \(u\) unchanged. If \(b\), the prefix already witnesses an
+      unfound occurrence in the whole input, so breaking establishes
+      the early-exit invariant.
+\end{enumerate}
+
+The pure lemma \code{loop_step_g} packages these cases, while the
+\cs\ body performs the actual bit test, mutation, and increments.
+The lemma is not a replacement implementation of the loop.
+\code{BitHelperBits} connects \code{IsMarked} to \(B[p]\) and
+\code{MarkBit} to \(B[p\leftarrow\mathsf{true}]\).
+These facts are proved down to bit-vector operations, including the
+sign bit of a 32-bit word. The real \code{BitHelper} methods are
+translated and verified, not admitted as an ideal bitmap.
+
+At ordinary loop exit \(i=\len{O}\), \(J\) gives the exact counts.
+At early exit, monotonicity of unfound occurrences gives the required
+zero/nonzero characterization. The length bound prevents the counters
+from overflowing. The foreach translation's sequence index supplies the
+prefix length used by these lemmas.
+
+\impl{
+\mainref{samples/dotnet-runtime/pal/SortedSet/SortedSetCount.fst}{L633-L738}{loop_inv_g, loop_step_g, loop_end_s}
+are the central definitions and proofs.
+\mainref{samples/dotnet-runtime/src/libraries/System.Collections/src/System/Collections/Generic/SortedSet.cs}{L3015-L3081}{annotated loop}
+invokes them.
+\mainref{samples/dotnet-runtime/pal/common/BitHelperBits.fst}{L1}{BitHelperBits}
+relates word operations to logical bits.}
+
+\subsection{Bug one: a Count-sized bitmap is not a position-sized bitmap}
+
+The original implementation allocates
+\(\lceil\mathit{Count}/32\rceil\) words, but indexes them by
+\(\mathsf{heapIndex}\). A height-\(h\) tree can have positions up to
+\(2^h-2\). Red-black balance constrains height; it does not make positions
+consecutive below \(\mathit{Count}\).
+
+This is a functional bug, not an out-of-bounds crash.
+\code{BitHelper.IsMarked(p)} returns false past its capacity, and
+\code{MarkBit(p)} does nothing there. Repeating an element at such a
+position therefore increments the unique counter repeatedly.
+In the recorded reproduction, sequentially inserting \(0,\ldots,17\)
+puts element \(17\) at position \(62\), but \(\mathit{Count}=18\)
+allocates only 32 bits. Listing every item twice produces \(u=19\)
+instead of \(18\); both \code{SetEquals} and \code{IsSubsetOf} return
+false when they should return true.
+
+The historical failed proof isolates precisely the preservation of
+\(u=F(K,O_i)\).
+For an out-of-capacity \(p\), the correct next count is
+\[
+u'=u+
+\begin{cases}
+0&\exists y\in O_i.\ \mathsf{idx}(y)=p,\\
+1&\text{otherwise}.
+\end{cases}
+\]
+The code always chooses \(u+1\), and the unchanged bitmap cannot justify
+that choice. \code{loop_step_beyond_s} formalizes this case rather than
+assuming every position fits. The original-code experiment assumes
+\(\mathsf{Height}\le30\) only to remove the independent overflow issue in
+\code{InternalIndexOf}; the counting failure remains. Its recorded error
+is a failure to re-establish \code{loop_inv_s}, not a parser refusal.
+A solver failure alone would not demonstrate a bug; the concrete
+execution and this missing invariant step together identify it.
+
+\subsection{A height-based repair, and a second bug at views}
+
+The analyzed upstream repair~\cite{runtimepr} computes
+\[
+h_{\max}=2\lfloor\log_2(n+1)\rfloor .
+\]
+For \(h_{\max}\le12\), it allocates enough words for
+\(L=2^{h_{\max}}\) bits. For larger bounds it calls a fallback.
+The red-black lemmas establish
+\[
+\mathsf{height}(t)\le2\,\mathsf{blackHeight}(t),\qquad
+2^{\mathsf{blackHeight}(t)}\le n+1,
+\]
+so every search position fits. For a view rooted at depth \(d\), the
+separate range-root lemma gives
+\[
+\mathsf{height}(t_r)+d\le\mathsf{height}(t).
+\]
+Thus \(\max(h_{\max}-d,0)\) bounds its search subtree too. Bounding the
+bitmap branch by 12 also makes the shift and index arithmetic safe.
+The proposed bitmap-growth branch is proved unreachable under these
+invariants; its implementation is not separately proved correct.
+
+But the proposal also makes \code{InternalIndexOf} non-virtual and
+removes the view override. The base search then finds any node in the
+view's root subtree, including out-of-range descendants. It returns a
+nonnegative position where the specification requires \(-1\).
+
+The recorded counterexample inserts \(0,\ldots,9\), then takes the
+view \([2,5]\), containing \(\{2,3,4,5\}\).
+Its root is \(3\); the root's subtree still contains \(9\).
+For input \([2,3,4,9]\), the proposed code finds positions
+\([4,0,5,30]\) and returns \(u=4,v=0\).
+It incorrectly declares the view equal to, and a subset of, that input.
+The root's position capacity is sufficient: the error is now
+\emph{membership}, not bitmap sizing.
+
+The proof reflects this distinction. The whole-set module verifies
+without an extra range check, but its view replica fails the same
+counting invariant in the ``newly found'' branch. Its code position
+does not equal \(\mathsf{idx}(x)\). Correct capacity cannot repair an
+incorrect lookup abstraction.
+
+\subsection{The range-aware repair and its exact scope}
+
+The repaired line is:
+\begin{lstlisting}
+int index = IsWithinRange(item) ? InternalIndexOf(item) : -1;
+\end{lstlisting}
+For a set the test is always true. For a view it restores the admission
+predicate, making the executable lookup equal \(\mathsf{idx}\).
+The same parameterized invariant now serves both bodies. The
+\code{IsWithinRange} frame conditions preserve the root, comparer, and
+range bounds required by the loop. Virtual specification observations
+supply the correct set/view interpretation in the view replica.
+
+The four callers derive their answers from counts.
+Writing \(A=\{k\in K\mid\mathit{ok}(k)\}\), the key equivalences are
+\[
+F(K,O)=\len{A}\ \Longleftrightarrow\ A\subseteq_c O,
+\qquad
+U(K,O)=0\ \Longleftrightarrow\ O\subseteq_c A .
+\]
+They justify subset, proper-subset, proper-superset, and equality tests.
+When early exit leaves \(u\) unspecified, positive \(v\) already makes
+the relevant conjunction false. The caller proof uses that fact rather
+than strengthening the helper's contract.
+
+There are important boundaries. The height-above-12
+\code{HashSet<Node>} fallback is explicitly \code{[Admit]}; its contract,
+not its implementation, is used. The four verified public callers take
+\code{other} at the exact \code{SortedSet<T>} type, allowing a different
+comparer and hence the counting path, but not every arbitrary
+\code{IEnumerable<T>} implementation. Their comparer-equality
+precondition prevents a misleading \code{Equals} implementation from
+selecting the same-comparer fast path. The helper's sequence-level
+proof is broader than that caller instantiation. The runtime
+counterexample using a list must not be reported as a verified
+arbitrary-list caller theorem.
+
+The study verifies the real span-backed \code{BitHelper}, not a Boolean
+array substitute, and proves both word capacity and logical counting.
+Its result is therefore more specific than ``the set comparison is
+correct'': the repaired bitmap path meets (Count), the view replica
+meets the range-specialized contract under coherence assumptions,
+and specified callers meet their relational results, conditional on
+the fallback and library trust boundaries.
+
+\impl{
+\mainref{samples/dotnet-runtime/pal/SortedSet/SortedSetCount.fst}{L348-L401}{height lemmas}
+establish capacity;
+\mainref{samples/dotnet-runtime/src/libraries/System.Collections/src/System/Collections/Generic/SortedSet.cs}{L3085-L3097}{fallback contract}
+marks the admitted path.
+\studyref{samples/dotnet-runtime/SORTEDSET-PR133116.md}{L1}{SortedSet study}
+records both failing experiments and their diagnostics.
+Appendix~\ref{app:sortedset} gives the reproduction and contract map.}
+
+\paragraph{What this demonstrates about the framework.}
+The current migration retains the counting theory while changing the
+organization of spatial ownership. The earlier region-based experiment
+and its negative outcomes remain historical evidence at their own
+revision; they are not presented as fresh failures on the migrated
+source. The current inductive development is reported with the same
+functional contracts, the existing fallback admission, and a remaining
+gap for specialized TreeSubSet enumerator dispatch. Runtime checks of
+view enumerators do not fill that proof gap.
+
+The combined lesson is not just that one data structure is correct.
+The compiler handles general source constructs and resource interfaces;
+libraries explain nodes, contexts, and tree mathematics; and the
+functional contract distinguishes two failures that memory safety alone
+would miss. That is a concrete argument for both expressiveness and
+extensibility, with the trust and coverage boundary still visible.
