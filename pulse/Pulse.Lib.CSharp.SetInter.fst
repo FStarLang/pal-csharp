@@ -181,6 +181,7 @@ let rec inter_sorted (#a: Type0) (c: O.comparer a) (s t: Seq.seq a)
     if Seq.length t = 0 then ()
     else begin
       let u = Seq.tail t in
+      assert (Seq.length u + 1 == Seq.length t);
       assert (forall (m: nat). m < Seq.length u ==> Seq.index u m == Seq.index t (m + 1));
       inter_sorted c s u;
       if occurs c s (Seq.head t) then begin
@@ -188,6 +189,7 @@ let rec inter_sorted (#a: Type0) (c: O.comparer a) (s t: Seq.seq a)
         inter_elems c s u;
         let h = Seq.head t in
         let l (k: nat{k < Seq.length r}) : Lemma (O.compare c h (Seq.index r k) < 0) =
+          assert (forall (m: nat). m < Seq.length u ==> O.compare c h (Seq.index t (m + 1)) < 0);
           assert (exists (m: nat). m < Seq.length u /\ Seq.index r k == Seq.index u m)
         in
         FStar.Classical.forall_intro l;
