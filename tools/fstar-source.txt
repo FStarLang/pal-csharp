@@ -1,8 +1,0 @@
-# F* built from source, which takes precedence over tools/fstar-version.txt.
-#
-# FStarLang/FStar#4961 (native Pulse exception checking, not extraction).
-repo=https://github.com/FStarLang/FStar.git
-pr=4961
-commit=39be9b4fc06a752d76067d21ca03e851039c44da
-z3=5.3.0
-result=39be9b4fc06a752d76067d21ca03e851039c44da

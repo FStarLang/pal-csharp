@@ -94,10 +94,8 @@ stated in §7.2.
 
 The rules below depend on the following, each **verified against the pinned toolchain**
 (`tools/fstar`) rather than assumed. The facts were first established on nightly-2026-07-30
-and re-checked on each upgrade since; the current pin is F\* built from source
-(`tools/fstar-source.txt`): FStarLang/FStar#4961, with Z3 5.3.0. That build's installed
-`pulse/lib/fstar.include` omits the PR's `effects` directory (`Pulse.Lib.Effects.*`), and
-`tools/install-fstar.sh` adds it back.
+and re-checked on each upgrade since. The nightly binary pinned in
+`tools/fstar-version.txt` includes native Pulse exception checking (see §19).
 
 | # | Fact | Evidence |
 |---|---|---|
