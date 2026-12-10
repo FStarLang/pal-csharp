@@ -81,7 +81,9 @@ slot does translate, and verifies: the wrapper is checked against the slot's typ
 which is the whole point. Where the two analyses differ, the verifier is what settles it.
 
 **Rule 4 — No example is nameable from inside the compiler.** `Pal.Compiler` contains no
-identifier drawn from the test suite. Enforced by `test/no-example-names.sh`.
+example-specific identifier drawn from the test suite. `test/no-example-names.py`
+checks directory names, distinctive bare method names, and qualified method names.
+A shared word like `Count` is not by itself a reference to a particular test.
 
 Two mechanical detectors back these up — **variant tests** and the **provenance lint** —
 stated in §7.2.
@@ -289,7 +291,7 @@ no provenance was invented by the translator, and anything the translator invent
 justified as a numbered rule in this document rather than as a response to one example.
 An emitter that *forgets* to record a construct therefore fails exactly as loudly as one
 that invents it. The lint runs in `make -C test` and in CI, alongside
-`test/no-example-names.sh`; together they are §7.2's two mechanical detectors.
+`test/no-example-names.py`; together they are §7.2's two mechanical detectors.
 
 **R2.3 (reading the verifier's answer back).** R2.2 answers "what does this construct come
 from". The other direction — "what is this *line* about" — is what turns an F* error into
@@ -2344,8 +2346,8 @@ verification test cannot.
   `BorrowNotReturned` — are in the suite. That is the argument for building it: a suite of
   programs that must fail is the only place a wrong *location* is visible, since every
   passing proof reports nothing at all.
-* **Six lints** run in the same `make`: `no-example-names.sh` forbids any acceptance
-  directory or method name from appearing in `Pal.Compiler`; `provenance-lint.sh` (R2.2)
+* **Six lints** run in the same `make`: `no-example-names.py` checks that `Pal.Compiler`
+  does not name acceptance examples (rule 4); `provenance-lint.sh` (R2.2)
   requires every top-level construct in every generated module to trace to a C# span;
   `diagnostic-ids.sh` keeps the analyzer's declared ids in step with the passes that raise
   them; `fst-configs.sh` and `cs-projects.sh` keep the editor's view of the tree in step
