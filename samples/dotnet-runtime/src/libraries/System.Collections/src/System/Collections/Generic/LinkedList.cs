@@ -137,14 +137,14 @@ namespace System.Collections.Generic
         public LinkedListNode<T> AddAfter(LinkedListNode<T> node, T value)
         {
             ValidateNode(node);
-            Ghost<SpecHeap<LinkedListNode<T>>> h0 = Pal.Heap<LinkedListNode<T>>();
-            Ghost<LinkedListNode<T>?> hd0 = head;
-            Ghost<SpecInt> n0 = (SpecInt)count;
+            var h0 = Pal.Proof?.Snapshot(Pal.Heap<LinkedListNode<T>>()) ?? default;
+            var hd0 = Pal.Proof?.Snapshot<LinkedListNode<T>?>(head) ?? default;
+            var n0 = Pal.Proof?.Snapshot((SpecInt)count) ?? default;
             SpecRing.Owns<LinkedListNode<T>, LinkedList<T>>(h0.Value, head, count, node, this);
             SpecRing.Neighbours<LinkedListNode<T>>(h0.Value, head, count, node);
             SpecRing.Ends<LinkedListNode<T>>(h0.Value, head, count);
             LinkedListNode<T> result = new LinkedListNode<T>(node.list!, value);
-            Ghost<SpecHeap<LinkedListNode<T>>> ha = Pal.Heap<LinkedListNode<T>>();
+            var ha = Pal.Proof?.Snapshot(Pal.Heap<LinkedListNode<T>>()) ?? default;
             SpecRing.Allocated<LinkedListNode<T>>(h0.Value, ha.Value, head, count, result);
             InternalInsertNodeBefore(node.next!, result);
             SpecRing.Adopted<LinkedListNode<T>, LinkedList<T>>(h0.Value, ha.Value, Pal.Heap<LinkedListNode<T>>(), hd0.Value, n0.Value, head, result, SpecRing.Pos<LinkedListNode<T>>(SpecRing.Nodes<LinkedListNode<T>>(h0.Value, hd0.Value, n0.Value), node) + 1, this);
@@ -161,15 +161,15 @@ namespace System.Collections.Generic
         {
             ValidateNode(node);
             ValidateNewNode(newNode);
-            Ghost<SpecHeap<LinkedListNode<T>>> h0 = Pal.Heap<LinkedListNode<T>>();
-            Ghost<LinkedListNode<T>?> hd0 = head;
-            Ghost<SpecInt> n0 = (SpecInt)count;
+            var h0 = Pal.Proof?.Snapshot(Pal.Heap<LinkedListNode<T>>()) ?? default;
+            var hd0 = Pal.Proof?.Snapshot<LinkedListNode<T>?>(head) ?? default;
+            var n0 = Pal.Proof?.Snapshot((SpecInt)count) ?? default;
             SpecRing.Owns<LinkedListNode<T>, LinkedList<T>>(h0.Value, head, count, node, this);
             SpecRing.Owns<LinkedListNode<T>, LinkedList<T>>(h0.Value, head, count, newNode, this);
             SpecRing.Neighbours<LinkedListNode<T>>(h0.Value, head, count, node);
             SpecRing.Ends<LinkedListNode<T>>(h0.Value, head, count);
             InternalInsertNodeBefore(node.next!, newNode);
-            Ghost<SpecHeap<LinkedListNode<T>>> h1 = Pal.Heap<LinkedListNode<T>>();
+            var h1 = Pal.Proof?.Snapshot(Pal.Heap<LinkedListNode<T>>()) ?? default;
             newNode.list = this;
             SpecRing.Reowned<LinkedListNode<T>>(h1.Value, Pal.Heap<LinkedListNode<T>>(), head, count, newNode);
             SpecRing.Reattached<LinkedListNode<T>, LinkedList<T>>(h0.Value, h1.Value, Pal.Heap<LinkedListNode<T>>(), hd0.Value, n0.Value, head, newNode, SpecRing.Pos<LinkedListNode<T>>(SpecRing.Nodes<LinkedListNode<T>>(h0.Value, hd0.Value, n0.Value), node) + 1, this);
@@ -184,14 +184,14 @@ namespace System.Collections.Generic
         public LinkedListNode<T> AddBefore(LinkedListNode<T> node, T value)
         {
             ValidateNode(node);
-            Ghost<SpecHeap<LinkedListNode<T>>> h0 = Pal.Heap<LinkedListNode<T>>();
-            Ghost<LinkedListNode<T>?> hd0 = head;
-            Ghost<SpecInt> n0 = (SpecInt)count;
+            var h0 = Pal.Proof?.Snapshot(Pal.Heap<LinkedListNode<T>>()) ?? default;
+            var hd0 = Pal.Proof?.Snapshot<LinkedListNode<T>?>(head) ?? default;
+            var n0 = Pal.Proof?.Snapshot((SpecInt)count) ?? default;
             SpecRing.Owns<LinkedListNode<T>, LinkedList<T>>(h0.Value, head, count, node, this);
             SpecRing.Neighbours<LinkedListNode<T>>(h0.Value, head, count, node);
             SpecRing.Ends<LinkedListNode<T>>(h0.Value, head, count);
             LinkedListNode<T> result = new LinkedListNode<T>(node.list!, value);
-            Ghost<SpecHeap<LinkedListNode<T>>> ha = Pal.Heap<LinkedListNode<T>>();
+            var ha = Pal.Proof?.Snapshot(Pal.Heap<LinkedListNode<T>>()) ?? default;
             SpecRing.Allocated<LinkedListNode<T>>(h0.Value, ha.Value, head, count, result);
             InternalInsertNodeBefore(node, result);
             if (node == head)
@@ -213,15 +213,15 @@ namespace System.Collections.Generic
         {
             ValidateNode(node);
             ValidateNewNode(newNode);
-            Ghost<SpecHeap<LinkedListNode<T>>> h0 = Pal.Heap<LinkedListNode<T>>();
-            Ghost<LinkedListNode<T>?> hd0 = head;
-            Ghost<SpecInt> n0 = (SpecInt)count;
+            var h0 = Pal.Proof?.Snapshot(Pal.Heap<LinkedListNode<T>>()) ?? default;
+            var hd0 = Pal.Proof?.Snapshot<LinkedListNode<T>?>(head) ?? default;
+            var n0 = Pal.Proof?.Snapshot((SpecInt)count) ?? default;
             SpecRing.Owns<LinkedListNode<T>, LinkedList<T>>(h0.Value, head, count, node, this);
             SpecRing.Owns<LinkedListNode<T>, LinkedList<T>>(h0.Value, head, count, newNode, this);
             SpecRing.Neighbours<LinkedListNode<T>>(h0.Value, head, count, node);
             SpecRing.Ends<LinkedListNode<T>>(h0.Value, head, count);
             InternalInsertNodeBefore(node, newNode);
-            Ghost<SpecHeap<LinkedListNode<T>>> h1 = Pal.Heap<LinkedListNode<T>>();
+            var h1 = Pal.Proof?.Snapshot(Pal.Heap<LinkedListNode<T>>()) ?? default;
             newNode.list = this;
             SpecRing.Reowned<LinkedListNode<T>>(h1.Value, Pal.Heap<LinkedListNode<T>>(), head, count, newNode);
             if (node == head)
@@ -239,11 +239,11 @@ namespace System.Collections.Generic
         [Ensures("@this.SpecVersion == LinkedList<T>.Bumped(Pal.Old(@this.SpecVersion))")]
         public LinkedListNode<T> AddFirst(T value)
         {
-            Ghost<SpecHeap<LinkedListNode<T>>> h0 = Pal.Heap<LinkedListNode<T>>();
-            Ghost<LinkedListNode<T>?> hd0 = head;
-            Ghost<SpecInt> n0 = (SpecInt)count;
+            var h0 = Pal.Proof?.Snapshot(Pal.Heap<LinkedListNode<T>>()) ?? default;
+            var hd0 = Pal.Proof?.Snapshot<LinkedListNode<T>?>(head) ?? default;
+            var n0 = Pal.Proof?.Snapshot((SpecInt)count) ?? default;
             LinkedListNode<T> result = new LinkedListNode<T>(this, value);
-            Ghost<SpecHeap<LinkedListNode<T>>> ha = Pal.Heap<LinkedListNode<T>>();
+            var ha = Pal.Proof?.Snapshot(Pal.Heap<LinkedListNode<T>>()) ?? default;
             SpecRing.Allocated<LinkedListNode<T>>(h0.Value, ha.Value, head, count, result);
             if (head == null)
             {
@@ -269,9 +269,9 @@ namespace System.Collections.Generic
         public void AddFirst(LinkedListNode<T> node)
         {
             ValidateNewNode(node);
-            Ghost<SpecHeap<LinkedListNode<T>>> h0 = Pal.Heap<LinkedListNode<T>>();
-            Ghost<LinkedListNode<T>?> hd0 = head;
-            Ghost<SpecInt> n0 = (SpecInt)count;
+            var h0 = Pal.Proof?.Snapshot(Pal.Heap<LinkedListNode<T>>()) ?? default;
+            var hd0 = Pal.Proof?.Snapshot<LinkedListNode<T>?>(head) ?? default;
+            var n0 = Pal.Proof?.Snapshot((SpecInt)count) ?? default;
             SpecRing.Owns<LinkedListNode<T>, LinkedList<T>>(h0.Value, head, count, node, this);
 
             if (head == null)
@@ -285,7 +285,7 @@ namespace System.Collections.Generic
                 SpecRing.Rotated<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, n0.Value, SpecRing.Nodes<LinkedListNode<T>>(h0.Value, hd0.Value, n0.Value), node);
                 head = node;
             }
-            Ghost<SpecHeap<LinkedListNode<T>>> h1 = Pal.Heap<LinkedListNode<T>>();
+            var h1 = Pal.Proof?.Snapshot(Pal.Heap<LinkedListNode<T>>()) ?? default;
             node.list = this;
             SpecRing.Reowned<LinkedListNode<T>>(h1.Value, Pal.Heap<LinkedListNode<T>>(), head, count, node);
             SpecRing.Reattached<LinkedListNode<T>, LinkedList<T>>(h0.Value, h1.Value, Pal.Heap<LinkedListNode<T>>(), hd0.Value, n0.Value, head, node, 0, this);
@@ -298,11 +298,11 @@ namespace System.Collections.Generic
         [Ensures("@this.SpecVersion == LinkedList<T>.Bumped(Pal.Old(@this.SpecVersion))")]
         public LinkedListNode<T> AddLast(T value)
         {
-            Ghost<SpecHeap<LinkedListNode<T>>> h0 = Pal.Heap<LinkedListNode<T>>();
-            Ghost<LinkedListNode<T>?> hd0 = head;
-            Ghost<SpecInt> n0 = (SpecInt)count;
+            var h0 = Pal.Proof?.Snapshot(Pal.Heap<LinkedListNode<T>>()) ?? default;
+            var hd0 = Pal.Proof?.Snapshot<LinkedListNode<T>?>(head) ?? default;
+            var n0 = Pal.Proof?.Snapshot((SpecInt)count) ?? default;
             LinkedListNode<T> result = new LinkedListNode<T>(this, value);
-            Ghost<SpecHeap<LinkedListNode<T>>> ha = Pal.Heap<LinkedListNode<T>>();
+            var ha = Pal.Proof?.Snapshot(Pal.Heap<LinkedListNode<T>>()) ?? default;
             SpecRing.Allocated<LinkedListNode<T>>(h0.Value, ha.Value, head, count, result);
             if (head == null)
             {
@@ -326,9 +326,9 @@ namespace System.Collections.Generic
         public void AddLast(LinkedListNode<T> node)
         {
             ValidateNewNode(node);
-            Ghost<SpecHeap<LinkedListNode<T>>> h0 = Pal.Heap<LinkedListNode<T>>();
-            Ghost<LinkedListNode<T>?> hd0 = head;
-            Ghost<SpecInt> n0 = (SpecInt)count;
+            var h0 = Pal.Proof?.Snapshot(Pal.Heap<LinkedListNode<T>>()) ?? default;
+            var hd0 = Pal.Proof?.Snapshot<LinkedListNode<T>?>(head) ?? default;
+            var n0 = Pal.Proof?.Snapshot((SpecInt)count) ?? default;
             SpecRing.Owns<LinkedListNode<T>, LinkedList<T>>(h0.Value, head, count, node, this);
 
             if (head == null)
@@ -340,7 +340,7 @@ namespace System.Collections.Generic
                 SpecRing.InsHead<LinkedListNode<T>>(h0.Value, head, count);
                 InternalInsertNodeBefore(head, node);
             }
-            Ghost<SpecHeap<LinkedListNode<T>>> h1 = Pal.Heap<LinkedListNode<T>>();
+            var h1 = Pal.Proof?.Snapshot(Pal.Heap<LinkedListNode<T>>()) ?? default;
             node.list = this;
             SpecRing.Reowned<LinkedListNode<T>>(h1.Value, Pal.Heap<LinkedListNode<T>>(), head, count, node);
             SpecRing.Reattached<LinkedListNode<T>, LinkedList<T>>(h0.Value, h1.Value, Pal.Heap<LinkedListNode<T>>(), hd0.Value, n0.Value, head, node, n0.Value, this);
@@ -351,7 +351,7 @@ namespace System.Collections.Generic
         [Ensures("@this.SpecVersion == LinkedList<T>.Bumped(Pal.Old(@this.SpecVersion))")]
         public void Clear()
         {
-            Ghost<SpecHeap<LinkedListNode<T>>> h0 = Pal.Heap<LinkedListNode<T>>();
+            var h0 = Pal.Proof?.Snapshot(Pal.Heap<LinkedListNode<T>>()) ?? default;
             SpecRing.ClearStart<LinkedListNode<T>>(h0.Value, head, count);
             LinkedListNode<T>? current = head;
             while (current != null)
@@ -363,7 +363,7 @@ namespace System.Collections.Generic
                 LinkedListNode<T> temp = current;
                 SpecRing.ClearNext<LinkedListNode<T>, LinkedList<T>>(h0.Value, Pal.Heap<LinkedListNode<T>>(), head, count, current, this);
                 current = current.Next;
-                Ghost<SpecHeap<LinkedListNode<T>>> h1 = Pal.Heap<LinkedListNode<T>>();
+                var h1 = Pal.Proof?.Snapshot(Pal.Heap<LinkedListNode<T>>()) ?? default;
                 temp.Invalidate();
                 SpecRing.ClearStep<LinkedListNode<T>>(h0.Value, h1.Value, Pal.Heap<LinkedListNode<T>>(), head, count, temp);
             }
@@ -385,7 +385,7 @@ namespace System.Collections.Generic
         [Ensures("0 <= index && index + @this.SpecCount <= Pal.Contents(array).Length && Pal.Contents(array) == Pal.Splice(Pal.Old(Pal.Contents(array)), index, index + @this.SpecCount, @this.SpecItems)")]
         public void CopyTo(T[] array, int index)
         {
-            Ghost<SpecInt> index0 = (SpecInt)index;
+            var index0 = Pal.Proof?.Snapshot((SpecInt)index) ?? default;
             ArgumentNullException.ThrowIfNull(array);
 
             ArgumentOutOfRangeException.ThrowIfNegative(index);
@@ -436,7 +436,7 @@ namespace System.Collections.Generic
                         Pal.Invariant(Pal.Implies(!Pal.Broke(), !Pal.Returned() && Pal.InRegion(node) && SpecRing.Pos<LinkedListNode<T>>(SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count), node) >= 0 && SpecRing.IndexOf<T>(SpecRing.Items<LinkedListNode<T>, T>(Pal.Heap<LinkedListNode<T>>(), SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count)), value) == SpecRing.IndexFrom<T>(SpecRing.Items<LinkedListNode<T>, T>(Pal.Heap<LinkedListNode<T>>(), SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count)), value, SpecRing.Pos<LinkedListNode<T>>(SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count), node))));
                         Pal.Invariant(Pal.Implies(Pal.Broke(), Pal.Returned() ? Pal.Result<LinkedListNode<T>?>() != null && 0 <= SpecRing.IndexOf<T>(SpecRing.Items<LinkedListNode<T>, T>(Pal.Heap<LinkedListNode<T>>(), SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count)), value) && SpecRing.IndexOf<T>(SpecRing.Items<LinkedListNode<T>, T>(Pal.Heap<LinkedListNode<T>>(), SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count)), value) < count && Pal.Result<LinkedListNode<T>?>() == SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count)[SpecRing.IndexOf<T>(SpecRing.Items<LinkedListNode<T>, T>(Pal.Heap<LinkedListNode<T>>(), SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count)), value)] : SpecRing.IndexOf<T>(SpecRing.Items<LinkedListNode<T>, T>(Pal.Heap<LinkedListNode<T>>(), SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count)), value) < 0));
                         Pal.Decreases(count - SpecRing.Pos<LinkedListNode<T>>(SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count), node));
-                        Ghost<SpecInt> i = SpecRing.Pos<LinkedListNode<T>>(SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count), node);
+                        var i = Pal.Proof?.Snapshot(SpecRing.Pos<LinkedListNode<T>>(SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count), node)) ?? default;
                         SpecRing.Neighbours<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count, node!);
                         SpecRing.Ends<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count);
                         SpecRing.FindStep<T>(SpecRing.Items<LinkedListNode<T>, T>(Pal.Heap<LinkedListNode<T>>(), SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count)), value, i.Value);
@@ -455,7 +455,7 @@ namespace System.Collections.Generic
                         Pal.Invariant(Pal.Implies(!Pal.Broke(), !Pal.Returned() && Pal.InRegion(node) && SpecRing.Pos<LinkedListNode<T>>(SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count), node) >= 0 && SpecRing.IndexOf<T>(SpecRing.Items<LinkedListNode<T>, T>(Pal.Heap<LinkedListNode<T>>(), SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count)), value) == SpecRing.IndexFrom<T>(SpecRing.Items<LinkedListNode<T>, T>(Pal.Heap<LinkedListNode<T>>(), SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count)), value, SpecRing.Pos<LinkedListNode<T>>(SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count), node))));
                         Pal.Invariant(Pal.Implies(Pal.Broke(), Pal.Returned() ? Pal.Result<LinkedListNode<T>?>() != null && 0 <= SpecRing.IndexOf<T>(SpecRing.Items<LinkedListNode<T>, T>(Pal.Heap<LinkedListNode<T>>(), SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count)), value) && SpecRing.IndexOf<T>(SpecRing.Items<LinkedListNode<T>, T>(Pal.Heap<LinkedListNode<T>>(), SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count)), value) < count && Pal.Result<LinkedListNode<T>?>() == SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count)[SpecRing.IndexOf<T>(SpecRing.Items<LinkedListNode<T>, T>(Pal.Heap<LinkedListNode<T>>(), SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count)), value)] : SpecRing.IndexOf<T>(SpecRing.Items<LinkedListNode<T>, T>(Pal.Heap<LinkedListNode<T>>(), SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count)), value) < 0));
                         Pal.Decreases(count - SpecRing.Pos<LinkedListNode<T>>(SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count), node));
-                        Ghost<SpecInt> i = SpecRing.Pos<LinkedListNode<T>>(SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count), node);
+                        var i = Pal.Proof?.Snapshot(SpecRing.Pos<LinkedListNode<T>>(SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count), node)) ?? default;
                         SpecRing.Neighbours<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count, node!);
                         SpecRing.Ends<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count);
                         SpecRing.FindStep<T>(SpecRing.Items<LinkedListNode<T>, T>(Pal.Heap<LinkedListNode<T>>(), SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count)), value, i.Value);
@@ -491,7 +491,7 @@ namespace System.Collections.Generic
                         Pal.Invariant(Pal.Implies(!Pal.Broke(), !Pal.Returned() && Pal.InRegion(node) && SpecRing.Pos<LinkedListNode<T>>(SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count), node) >= 0 && SpecRing.LastIndexOf<T>(SpecRing.Items<LinkedListNode<T>, T>(Pal.Heap<LinkedListNode<T>>(), SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count)), value) == SpecRing.LastFrom<T>(SpecRing.Items<LinkedListNode<T>, T>(Pal.Heap<LinkedListNode<T>>(), SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count)), value, SpecRing.Pos<LinkedListNode<T>>(SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count), node))));
                         Pal.Invariant(Pal.Implies(Pal.Broke(), Pal.Returned() ? Pal.Result<LinkedListNode<T>?>() != null && 0 <= SpecRing.LastIndexOf<T>(SpecRing.Items<LinkedListNode<T>, T>(Pal.Heap<LinkedListNode<T>>(), SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count)), value) && SpecRing.LastIndexOf<T>(SpecRing.Items<LinkedListNode<T>, T>(Pal.Heap<LinkedListNode<T>>(), SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count)), value) < count && Pal.Result<LinkedListNode<T>?>() == SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count)[SpecRing.LastIndexOf<T>(SpecRing.Items<LinkedListNode<T>, T>(Pal.Heap<LinkedListNode<T>>(), SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count)), value)] : SpecRing.LastIndexOf<T>(SpecRing.Items<LinkedListNode<T>, T>(Pal.Heap<LinkedListNode<T>>(), SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count)), value) < 0));
                         Pal.Decreases(SpecRing.Pos<LinkedListNode<T>>(SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count), node));
-                        Ghost<SpecInt> i = SpecRing.Pos<LinkedListNode<T>>(SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count), node);
+                        var i = Pal.Proof?.Snapshot(SpecRing.Pos<LinkedListNode<T>>(SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count), node)) ?? default;
                         SpecRing.Neighbours<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count, node!);
                         SpecRing.Ends<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count);
                         SpecRing.LastStep<T>(SpecRing.Items<LinkedListNode<T>, T>(Pal.Heap<LinkedListNode<T>>(), SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count)), value, i.Value);
@@ -511,7 +511,7 @@ namespace System.Collections.Generic
                         Pal.Invariant(Pal.Implies(!Pal.Broke(), !Pal.Returned() && Pal.InRegion(node) && SpecRing.Pos<LinkedListNode<T>>(SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count), node) >= 0 && SpecRing.LastIndexOf<T>(SpecRing.Items<LinkedListNode<T>, T>(Pal.Heap<LinkedListNode<T>>(), SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count)), value) == SpecRing.LastFrom<T>(SpecRing.Items<LinkedListNode<T>, T>(Pal.Heap<LinkedListNode<T>>(), SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count)), value, SpecRing.Pos<LinkedListNode<T>>(SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count), node))));
                         Pal.Invariant(Pal.Implies(Pal.Broke(), Pal.Returned() ? Pal.Result<LinkedListNode<T>?>() != null && 0 <= SpecRing.LastIndexOf<T>(SpecRing.Items<LinkedListNode<T>, T>(Pal.Heap<LinkedListNode<T>>(), SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count)), value) && SpecRing.LastIndexOf<T>(SpecRing.Items<LinkedListNode<T>, T>(Pal.Heap<LinkedListNode<T>>(), SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count)), value) < count && Pal.Result<LinkedListNode<T>?>() == SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count)[SpecRing.LastIndexOf<T>(SpecRing.Items<LinkedListNode<T>, T>(Pal.Heap<LinkedListNode<T>>(), SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count)), value)] : SpecRing.LastIndexOf<T>(SpecRing.Items<LinkedListNode<T>, T>(Pal.Heap<LinkedListNode<T>>(), SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count)), value) < 0));
                         Pal.Decreases(SpecRing.Pos<LinkedListNode<T>>(SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count), node));
-                        Ghost<SpecInt> i = SpecRing.Pos<LinkedListNode<T>>(SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count), node);
+                        var i = Pal.Proof?.Snapshot(SpecRing.Pos<LinkedListNode<T>>(SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count), node)) ?? default;
                         SpecRing.Neighbours<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count, node!);
                         SpecRing.Ends<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count);
                         SpecRing.LastStep<T>(SpecRing.Items<LinkedListNode<T>, T>(Pal.Heap<LinkedListNode<T>>(), SpecRing.Nodes<LinkedListNode<T>>(Pal.Heap<LinkedListNode<T>>(), head, count)), value, i.Value);
@@ -653,13 +653,13 @@ namespace System.Collections.Generic
         [Ensures("@this.version == LinkedList<T>.Bumped(Pal.Old(@this.version))")]
         private void InternalInsertNodeBefore(LinkedListNode<T> node, LinkedListNode<T> newNode)
         {
-            Ghost<SpecHeap<LinkedListNode<T>>> h0 = Pal.Heap<LinkedListNode<T>>();
+            var h0 = Pal.Proof?.Snapshot(Pal.Heap<LinkedListNode<T>>()) ?? default;
             SpecRing.Neighbours<LinkedListNode<T>>(h0.Value, head, count, node);
             newNode.next = node;
             newNode.prev = node.prev;
-            Ghost<SpecHeap<LinkedListNode<T>>> h1 = Pal.Heap<LinkedListNode<T>>();
+            var h1 = Pal.Proof?.Snapshot(Pal.Heap<LinkedListNode<T>>()) ?? default;
             node.prev!.next = newNode;
-            Ghost<SpecHeap<LinkedListNode<T>>> h2 = Pal.Heap<LinkedListNode<T>>();
+            var h2 = Pal.Proof?.Snapshot(Pal.Heap<LinkedListNode<T>>()) ?? default;
             node.prev = newNode;
             SpecRing.Inserted<LinkedListNode<T>>(h0.Value, h1.Value, h2.Value, Pal.Heap<LinkedListNode<T>>(), head, count, node, newNode);
             version++;
@@ -675,7 +675,7 @@ namespace System.Collections.Generic
         private void InternalInsertNodeToEmptyList(LinkedListNode<T> newNode)
         {
             Debug.Assert(head == null && count == 0, "LinkedList must be empty when this method is called!");
-            Ghost<SpecHeap<LinkedListNode<T>>> h0 = Pal.Heap<LinkedListNode<T>>();
+            var h0 = Pal.Proof?.Snapshot(Pal.Heap<LinkedListNode<T>>()) ?? default;
             newNode.next = newNode;
             newNode.prev = newNode;
             SpecRing.Single<LinkedListNode<T>>(h0.Value, Pal.Heap<LinkedListNode<T>>(), head, count, newNode);
@@ -691,9 +691,9 @@ namespace System.Collections.Generic
         [Ensures("@this.SpecVersion == LinkedList<T>.Bumped(Pal.Old(@this.SpecVersion))")]
         internal void InternalRemoveNode(LinkedListNode<T> node)
         {
-            Ghost<SpecHeap<LinkedListNode<T>>> h0 = Pal.Heap<LinkedListNode<T>>();
-            Ghost<LinkedListNode<T>?> hd0 = head;
-            Ghost<SpecInt> n0 = (SpecInt)count;
+            var h0 = Pal.Proof?.Snapshot(Pal.Heap<LinkedListNode<T>>()) ?? default;
+            var hd0 = Pal.Proof?.Snapshot<LinkedListNode<T>?>(head) ?? default;
+            var n0 = Pal.Proof?.Snapshot((SpecInt)count) ?? default;
             SpecRing.Member<LinkedListNode<T>, LinkedList<T>>(h0.Value, head, count, node, this);
             SpecRing.Neighbours<LinkedListNode<T>>(h0.Value, head, count, node);
             Debug.Assert(node.list == this, "Deleting the node from another list!");

@@ -677,9 +677,9 @@ namespace System.Collections.Generic
                     throw new ArgumentException(SR.Arg_ArrayPlusOffTooSmall);
                 }
 
-                Ghost<SpecInt> i0 = (SpecInt)index;
-                Ghost<SpecInt> n0 = (SpecInt)_dictionary.SpecPairs.Length;
-                Ghost<Seq<TKey>> a0 = Pal.Contents(array);
+                var i0 = Pal.Proof?.Snapshot((SpecInt)index) ?? default;
+                var n0 = Pal.Proof?.Snapshot((SpecInt)_dictionary.SpecPairs.Length) ?? default;
+                var a0 = Pal.Proof?.Snapshot(Pal.Contents(array)) ?? default;
                 _dictionary._set.InOrderTreeWalk(delegate (TreeSet<KeyValuePair<TKey, TValue>>.Node node)
                 {
                     Pal.Protocol<(KeyValuePair<TKey, TValue>, bool), bool>(tr => i0.Value + n0.Value <= a0.Value.Length && a0.Value.Length <= int.MaxValue && SpecKeyMap.CopiedKeys(tr, a0.Value, Pal.Contents(array), i0.Value, index), n0.Value);
@@ -878,9 +878,9 @@ namespace System.Collections.Generic
                     throw new ArgumentException(SR.Arg_ArrayPlusOffTooSmall);
                 }
 
-                Ghost<SpecInt> i0 = (SpecInt)index;
-                Ghost<SpecInt> n0 = (SpecInt)_dictionary.SpecPairs.Length;
-                Ghost<Seq<TValue>> a0 = Pal.Contents(array);
+                var i0 = Pal.Proof?.Snapshot((SpecInt)index) ?? default;
+                var n0 = Pal.Proof?.Snapshot((SpecInt)_dictionary.SpecPairs.Length) ?? default;
+                var a0 = Pal.Proof?.Snapshot(Pal.Contents(array)) ?? default;
                 _dictionary._set.InOrderTreeWalk(delegate (TreeSet<KeyValuePair<TKey, TValue>>.Node node)
                 {
                     Pal.Protocol<(KeyValuePair<TKey, TValue>, bool), bool>(tr => i0.Value + n0.Value <= a0.Value.Length && a0.Value.Length <= int.MaxValue && SpecKeyMap.CopiedValues(tr, a0.Value, Pal.Contents(array), i0.Value, index), n0.Value);

@@ -128,7 +128,7 @@ public sealed class RbSet<T>
         // So update `_version` to disable any instances of Enumerator/TreeSubSet from working on it.
         version++;
 
-        Ghost<Seq<T>> k0 = SpecSearchTree.Keys(Pal.Tree<(T, bool)>(root));
+        var k0 = Pal.Proof?.Snapshot(SpecSearchTree.Keys(Pal.Tree<(T, bool)>(root))) ?? default;
         SpecTopDown.Start<RbNode, T>(comparer, k0.Value, item, Pal.Heap<RbNode>(), root);
 
         int order = 0;
@@ -144,9 +144,9 @@ public sealed class RbSet<T>
                 SpecSearchTree.IsRedBlack(Pal.Tree<(T, bool)>(root)) &&
                 Pal.Tree<(T, bool)>(root).Size == k0.Value.Length));
             SpecTopDown.AtCur<RbNode, T>(comparer, k0.Value, item, Pal.Heap<RbNode>(), root, current, parent, grandParent, greatGrandParent, order);
-            Ghost<SpecHeap<RbNode>> h = Pal.Heap<RbNode>();
-            Ghost<SpecInt> m0 = SpecTopDown.Measure<RbNode, T>(comparer, item, h.Value, root, current);
-            Ghost<int> order0 = order;
+            var h = Pal.Proof?.Snapshot(Pal.Heap<RbNode>()) ?? default;
+            var m0 = Pal.Proof?.Snapshot(SpecTopDown.Measure<RbNode, T>(comparer, item, h.Value, root, current)) ?? default;
+            var order0 = Pal.Proof?.Snapshot(order) ?? default;
             order = comparer.Compare(item, current.Item);
             SpecTopDown.Look<RbNode, T>(comparer, k0.Value, item, h.Value, root, current, parent, grandParent, greatGrandParent, order0.Value, order);
             if (order == 0)
@@ -166,9 +166,9 @@ public sealed class RbSet<T>
                 // We could have introduced two consecutive red nodes after split. Fix that by rotation.
                 if (RbNode.IsNonNullRed(parent))
                 {
-                    Ghost<SpecHeap<RbNode>> h1 = Pal.Heap<RbNode>();
-                    Ghost<RbNode?> root1 = root;
-                    Ghost<RbNode?> par1 = parent;
+                    var h1 = Pal.Proof?.Snapshot(Pal.Heap<RbNode>()) ?? default;
+                    var root1 = Pal.Proof?.Snapshot<RbNode?>(root) ?? default;
+                    var par1 = Pal.Proof?.Snapshot<RbNode?>(parent) ?? default;
                     InsertionBalance(current, ref parent!, grandParent!, greatGrandParent!);
                     SpecTopDown.AfterBalance<RbNode, T>(comparer, k0.Value, item, h1.Value, Pal.Heap<RbNode>(), root1.Value, root, current, par1.Value, parent, grandParent, greatGrandParent, order, m0.Value);
                 }
@@ -181,8 +181,8 @@ public sealed class RbSet<T>
         }
 
         SpecTopDown.AtEnd<RbNode, T>(comparer, k0.Value, item, Pal.Heap<RbNode>(), root, parent, grandParent, greatGrandParent, order);
-        Ghost<SpecHeap<RbNode>> hl = Pal.Heap<RbNode>();
-        Ghost<Seq<T>> k1 = SpecTopDown.Inserted(comparer, k0.Value, item);
+        var hl = Pal.Proof?.Snapshot(Pal.Heap<RbNode>()) ?? default;
+        var k1 = Pal.Proof?.Snapshot(SpecTopDown.Inserted(comparer, k0.Value, item)) ?? default;
         Debug.Assert(parent != null);
         // We're ready to insert the new node.
         RbNode node = new RbNode(item, NodeColor.Red);
@@ -199,15 +199,15 @@ public sealed class RbSet<T>
         // The new node will be red, so we will need to adjust colors if its parent is also red.
         if (parent.IsRed)
         {
-            Ghost<SpecHeap<RbNode>> h2 = Pal.Heap<RbNode>();
-            Ghost<RbNode?> root2 = root;
-            Ghost<RbNode?> par2 = parent;
+            var h2 = Pal.Proof?.Snapshot(Pal.Heap<RbNode>()) ?? default;
+            var root2 = Pal.Proof?.Snapshot<RbNode?>(root) ?? default;
+            var par2 = Pal.Proof?.Snapshot<RbNode?>(parent) ?? default;
             InsertionBalance(node, ref parent!, grandParent!, greatGrandParent!);
             SpecTopDown.AfterInsertBalance<RbNode, T>(comparer, k1.Value, h2.Value, Pal.Heap<RbNode>(), root2.Value, root, node, par2.Value, parent, greatGrandParent);
         }
 
         // The root node is always black.
-        Ghost<SpecHeap<RbNode>> h3 = Pal.Heap<RbNode>();
+        var h3 = Pal.Proof?.Snapshot(Pal.Heap<RbNode>()) ?? default;
         root.ColorBlack();
         SpecTopDown.FinishOk<RbNode, T>(comparer, k1.Value, h3.Value, Pal.Heap<RbNode>(), root);
         ++count;
@@ -224,9 +224,9 @@ public sealed class RbSet<T>
         Debug.Assert(parent != null);
         Debug.Assert(grandParent != null);
 
-        Ghost<SpecHeap<RbNode>> h0 = Pal.Heap<RbNode>();
-        Ghost<RbNode?> root0 = root;
-        Ghost<RbNode> parent0 = parent;
+        var h0 = Pal.Proof?.Snapshot(Pal.Heap<RbNode>()) ?? default;
+        var root0 = Pal.Proof?.Snapshot<RbNode?>(root) ?? default;
+        var parent0 = Pal.Proof?.Snapshot(parent) ?? default;
         SpecTopDown.BalStart<RbNode, T>(h0.Value, root, current, parent, grandParent, greatGrandParent);
         SpecTopDown.BalGgp<RbNode, T>(h0.Value, root, current, parent, grandParent, greatGrandParent);
         bool parentIsOnRight = grandParent.Right == parent;
@@ -247,15 +247,15 @@ public sealed class RbSet<T>
             parent = greatGrandParent!;
         }
 
-        Ghost<SpecHeap<RbNode>> h1 = Pal.Heap<RbNode>();
+        var h1 = Pal.Proof?.Snapshot(Pal.Heap<RbNode>()) ?? default;
         SpecTopDown.BalMid<RbNode, T>(h0.Value, h1.Value, root0.Value, current, parent0.Value, grandParent, greatGrandParent, newChildOfGreatGrandParent, currentIsOnRight, parentIsOnRight);
 
         // `grandParent` will become a child of either `parent` of `current`.
         grandParent.ColorRed();
-        Ghost<SpecHeap<RbNode>> h2 = Pal.Heap<RbNode>();
+        var h2 = Pal.Proof?.Snapshot(Pal.Heap<RbNode>()) ?? default;
         SpecTopDown.BalRed<RbNode, T>(h0.Value, h1.Value, h2.Value, root0.Value, current, parent0.Value, grandParent, greatGrandParent, newChildOfGreatGrandParent, currentIsOnRight, parentIsOnRight);
         newChildOfGreatGrandParent.ColorBlack();
-        Ghost<SpecHeap<RbNode>> h3 = Pal.Heap<RbNode>();
+        var h3 = Pal.Proof?.Snapshot(Pal.Heap<RbNode>()) ?? default;
 
         ReplaceChildOrRoot(greatGrandParent, grandParent, newChildOfGreatGrandParent);
         SpecTopDown.BalEnd<RbNode, T>(h0.Value, h1.Value, h2.Value, h3.Value, Pal.Heap<RbNode>(), root0.Value, root, current, parent0.Value, parent, grandParent, greatGrandParent, newChildOfGreatGrandParent, currentIsOnRight, parentIsOnRight);
@@ -372,7 +372,7 @@ public sealed class RbSet<T>
         [Ensures("Pal.Tree<(T, bool)>(Result) == Pal.Old(Pal.Tree<(T, bool)>(@this))")]
         public RbNode DeepClone(int count)
         {
-            Ghost<SpecHeap<RbNode>> h0 = Pal.Heap<RbNode>();
+            var h0 = Pal.Proof?.Snapshot(Pal.Heap<RbNode>()) ?? default;
             RbNode newRoot = ShallowClone();
 
             var pendingNodes = new PtrStack<(RbNode source, RbNode target)>(count);
@@ -389,9 +389,9 @@ public sealed class RbSet<T>
 
                 if (next.source.Left is RbNode left)
                 {
-                    Ghost<SpecHeap<RbNode>> h = Pal.Heap<RbNode>();
+                    var h = Pal.Proof?.Snapshot(Pal.Heap<RbNode>()) ?? default;
                     clonedNode = left.ShallowClone();
-                    Ghost<SpecHeap<RbNode>> h1 = Pal.Heap<RbNode>();
+                    var h1 = Pal.Proof?.Snapshot(Pal.Heap<RbNode>()) ?? default;
                     next.target.Left = clonedNode;
                     SpecClone.Link<RbNode>(true, h0.Value, this, h.Value, h1.Value, Pal.Heap<RbNode>(), newRoot, pendingNodes.Items, next, clonedNode);
                     pendingNodes.Push((left, clonedNode));
@@ -399,9 +399,9 @@ public sealed class RbSet<T>
 
                 if (next.source.Right is RbNode right)
                 {
-                    Ghost<SpecHeap<RbNode>> h = Pal.Heap<RbNode>();
+                    var h = Pal.Proof?.Snapshot(Pal.Heap<RbNode>()) ?? default;
                     clonedNode = right.ShallowClone();
-                    Ghost<SpecHeap<RbNode>> h1 = Pal.Heap<RbNode>();
+                    var h1 = Pal.Proof?.Snapshot(Pal.Heap<RbNode>()) ?? default;
                     next.target.Right = clonedNode;
                     SpecClone.Link<RbNode>(false, h0.Value, this, h.Value, h1.Value, Pal.Heap<RbNode>(), newRoot, pendingNodes.Items, next, clonedNode);
                     pendingNodes.Push((right, clonedNode));
@@ -466,9 +466,9 @@ public sealed class RbSet<T>
         [Ensures("Pal.Unshared(@this) && Pal.Reshaped(@this, @this)")]
         public void Blacken()
         {
-            Ghost<SpecHeap<RbNode>> h0 = Pal.Heap<RbNode>();
+            var h0 = Pal.Proof?.Snapshot(Pal.Heap<RbNode>()) ?? default;
             ColorBlack();
-            Ghost<SpecHeap<RbNode>> h1 = Pal.Heap<RbNode>();
+            var h1 = Pal.Proof?.Snapshot(Pal.Heap<RbNode>()) ?? default;
             Pal.Assert(SpecTopDown.Recolored<RbSet<T>.RbNode, T>(h0.Value, h1.Value, this, false));
             IsNonNullRed(null);
         }

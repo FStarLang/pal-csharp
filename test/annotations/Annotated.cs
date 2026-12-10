@@ -99,6 +99,11 @@ public static class Annotated
 
     // -- Ghost parameters and raw Pulse escape hatches ----------------------
 
+    public static void RingProofStep(Ghost<SpecHeap<object>> snapshot, object head)
+    {
+        SpecRing.Owns(snapshot.Value, head, 1, head, head);
+    }
+
     [Requires("0 <= n")]
     [Ensures("Result == n")]
     public static int Identity(int n, Ghost<Seq<int>> witness = default)

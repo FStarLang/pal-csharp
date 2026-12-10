@@ -57,13 +57,13 @@ public sealed class Chain<T>
     [Ensures("SpecRing.Nodes<Link<T>>(Pal.Heap<Link<T>>(), @this.first, @this.size) == SpecRing.InsertAt(SpecRing.Nodes<Link<T>>(Pal.Old(Pal.Heap<Link<T>>()), Pal.Old(@this.first), Pal.Old(@this.size)), SpecRing.InsIndex<Link<T>>(SpecRing.Nodes<Link<T>>(Pal.Old(Pal.Heap<Link<T>>()), Pal.Old(@this.first), Pal.Old(@this.size)), at), nw)")]
     private void Splice(Link<T> at, Link<T> nw)
     {
-        Ghost<SpecHeap<Link<T>>> h0 = Pal.Heap<Link<T>>();
+        var h0 = Pal.Proof?.Snapshot(Pal.Heap<Link<T>>()) ?? default;
         SpecRing.Neighbours<Link<T>>(h0.Value, first, size, at);
         nw.next = at;
         nw.prev = at.prev;
-        Ghost<SpecHeap<Link<T>>> h1 = Pal.Heap<Link<T>>();
+        var h1 = Pal.Proof?.Snapshot(Pal.Heap<Link<T>>()) ?? default;
         at.prev!.next = nw;
-        Ghost<SpecHeap<Link<T>>> h2 = Pal.Heap<Link<T>>();
+        var h2 = Pal.Proof?.Snapshot(Pal.Heap<Link<T>>()) ?? default;
         at.prev = nw;
         SpecRing.Inserted<Link<T>>(h0.Value, h1.Value, h2.Value, Pal.Heap<Link<T>>(), first, size, at, nw);
         size++;
@@ -76,7 +76,7 @@ public sealed class Chain<T>
     [Ensures("SpecRing.Nodes<Link<T>>(Pal.Heap<Link<T>>(), @this.first, @this.size) == SpecRing.InsertAt(SpecRing.Nodes<Link<T>>(Pal.Old(Pal.Heap<Link<T>>()), Pal.Old(@this.first), Pal.Old(@this.size)), 0, nw)")]
     private void Start(Link<T> nw)
     {
-        Ghost<SpecHeap<Link<T>>> h0 = Pal.Heap<Link<T>>();
+        var h0 = Pal.Proof?.Snapshot(Pal.Heap<Link<T>>()) ?? default;
         nw.next = nw;
         nw.prev = nw;
         SpecRing.Single<Link<T>>(h0.Value, Pal.Heap<Link<T>>(), first, size, nw);
@@ -90,11 +90,11 @@ public sealed class Chain<T>
     [Ensures("@this.SpecValues == SpecRing.InsertAt(Pal.Old(@this.SpecValues), 0, v)")]
     public Link<T> Front(T v)
     {
-        Ghost<SpecHeap<Link<T>>> h0 = Pal.Heap<Link<T>>();
-        Ghost<Link<T>?> f0 = first;
-        Ghost<SpecInt> n0 = (SpecInt)size;
+        var h0 = Pal.Proof?.Snapshot(Pal.Heap<Link<T>>()) ?? default;
+        var f0 = Pal.Proof?.Snapshot<Link<T>?>(first) ?? default;
+        var n0 = Pal.Proof?.Snapshot((SpecInt)size) ?? default;
         Link<T> fresh = new Link<T>(this, v);
-        Ghost<SpecHeap<Link<T>>> ha = Pal.Heap<Link<T>>();
+        var ha = Pal.Proof?.Snapshot(Pal.Heap<Link<T>>()) ?? default;
         SpecRing.Allocated<Link<T>>(h0.Value, ha.Value, first, size, fresh);
         if (first == null)
         {
@@ -117,9 +117,9 @@ public sealed class Chain<T>
     [Ensures("@this.SpecValues == SpecRing.RemoveAt(Pal.Old(@this.SpecValues), SpecRing.Pos<Link<T>>(Pal.Old(@this.SpecLinks), at))")]
     public void Unlink(Link<T> at)
     {
-        Ghost<SpecHeap<Link<T>>> h0 = Pal.Heap<Link<T>>();
-        Ghost<Link<T>?> f0 = first;
-        Ghost<SpecInt> n0 = (SpecInt)size;
+        var h0 = Pal.Proof?.Snapshot(Pal.Heap<Link<T>>()) ?? default;
+        var f0 = Pal.Proof?.Snapshot<Link<T>?>(first) ?? default;
+        var n0 = Pal.Proof?.Snapshot((SpecInt)size) ?? default;
         SpecRing.Member<Link<T>, Chain<T>>(h0.Value, first, size, at, this);
         SpecRing.Neighbours<Link<T>>(h0.Value, first, size, at);
         System.Diagnostics.Debug.Assert(at.owner == this);
@@ -145,7 +145,7 @@ public sealed class Chain<T>
     [Ensures("SpecRing.Cleared<Link<T>>(Pal.Old(Pal.Heap<Link<T>>()), Pal.Heap<Link<T>>(), Pal.Old(@this.SpecLinks), Pal.Old(@this.SpecSize))")]
     public void Clear()
     {
-        Ghost<SpecHeap<Link<T>>> h0 = Pal.Heap<Link<T>>();
+        var h0 = Pal.Proof?.Snapshot(Pal.Heap<Link<T>>()) ?? default;
         SpecRing.ClearStart<Link<T>>(h0.Value, first, size);
         Link<T>? current = first;
         while (current != null)
@@ -157,7 +157,7 @@ public sealed class Chain<T>
             Link<T> temp = current!;
             SpecRing.ClearNext<Link<T>, Chain<T>>(h0.Value, Pal.Heap<Link<T>>(), first, size, current!, this);
             current = current!.Next;
-            Ghost<SpecHeap<Link<T>>> h1 = Pal.Heap<Link<T>>();
+            var h1 = Pal.Proof?.Snapshot(Pal.Heap<Link<T>>()) ?? default;
             temp.Detach();
             SpecRing.ClearStep<Link<T>>(h0.Value, h1.Value, Pal.Heap<Link<T>>(), first, size, temp);
         }
@@ -180,7 +180,7 @@ public sealed class Chain<T>
     public void Guard(Link<T> l)
     {
         Fresh(l);
-        Ghost<SpecInt> n = (SpecInt)size;
+        var n = Pal.Proof?.Snapshot((SpecInt)size) ?? default;
     }
 }
 

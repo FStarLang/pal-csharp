@@ -249,6 +249,10 @@ public static class Declarations
 
             if (node is InvocationExpressionSyntax call)
             {
+                // R24.12. The snapshot marker itself does not mutate the receiver.
+                if (known is not null && model.GetSymbolInfo(call).Symbol is IMethodSymbol marker &&
+                    SymbolEqualityComparer.Default.Equals(marker.OriginalDefinition, known.Snapshot))
+                    continue;
                 // R27.41. A member of a borrowing struct held in a local writes the local,
                 // and takes the object it borrows read-only.
                 if (known is not null && model.GetSymbolInfo(call).Symbol is IMethodSymbol held &&

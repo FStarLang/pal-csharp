@@ -396,7 +396,7 @@ namespace System.Collections.Generic
                                     SpecWalk.BfWalked(SpecSearchTree.Keys(Pal.Tree<(T, bool)>(root)), Pal.Trace<(T, bool), bool>(action), false)
                                   : SpecWalk.BfVisited(SpecSearchTree.Keys(Pal.Tree<(T, bool)>(root)), Pal.Trace<(T, bool), bool>(action),
                                                        SpecWalk.BfPending<Node, T>(Pal.Heap<Node>(), processQueue.Items))));
-                Ghost<Seq<Node>> q0 = processQueue.Items;
+                var q0 = Pal.Proof?.Snapshot(processQueue.Items) ?? default;
                 SpecWalk.BfDequeue<Node, T, bool>(Pal.Heap<Node>(), q0.Value,
                                                   SpecSearchTree.Keys(Pal.Tree<(T, bool)>(root)), Pal.Trace<(T, bool), bool>(action));
                 current = processQueue.Dequeue();
@@ -520,7 +520,7 @@ namespace System.Collections.Generic
             // So update `_version` to disable any instances of Enumerator/TreeSubSet from working on it.
             version++;
 
-            Ghost<Seq<T>> k0 = SpecSearchTree.Keys(Pal.Tree<(T, bool)>(root));
+            var k0 = Pal.Proof?.Snapshot(SpecSearchTree.Keys(Pal.Tree<(T, bool)>(root))) ?? default;
             SpecTopDown.Start<Node, T>(comparer, k0.Value, item, Pal.Heap<Node>(), root);
 
             int order = 0;
@@ -536,9 +536,9 @@ namespace System.Collections.Generic
                     SpecSearchTree.IsRedBlack(Pal.Tree<(T, bool)>(root)) &&
                     Pal.Tree<(T, bool)>(root).Size == k0.Value.Length));
                 SpecTopDown.AtCur<Node, T>(comparer, k0.Value, item, Pal.Heap<Node>(), root, current, parent, grandParent, greatGrandParent, order);
-                Ghost<SpecHeap<Node>> h = Pal.Heap<Node>();
-                Ghost<SpecInt> m0 = SpecTopDown.Measure<Node, T>(comparer, item, h.Value, root, current);
-                Ghost<int> order0 = order;
+                var h = Pal.Proof?.Snapshot(Pal.Heap<Node>()) ?? default;
+                var m0 = Pal.Proof?.Snapshot(SpecTopDown.Measure<Node, T>(comparer, item, h.Value, root, current)) ?? default;
+                var order0 = Pal.Proof?.Snapshot(order) ?? default;
                 order = comparer.Compare(item, current.Item);
                 SpecTopDown.Look<Node, T>(comparer, k0.Value, item, h.Value, root, current, parent, grandParent, greatGrandParent, order0.Value, order);
                 if (order == 0)
@@ -558,9 +558,9 @@ namespace System.Collections.Generic
                     // We could have introduced two consecutive red nodes after split. Fix that by rotation.
                     if (Node.IsNonNullRed(parent))
                     {
-                        Ghost<SpecHeap<Node>> h1 = Pal.Heap<Node>();
-                        Ghost<Node?> root1 = root;
-                        Ghost<Node?> par1 = parent;
+                        var h1 = Pal.Proof?.Snapshot(Pal.Heap<Node>()) ?? default;
+                        var root1 = Pal.Proof?.Snapshot<Node?>(root) ?? default;
+                        var par1 = Pal.Proof?.Snapshot<Node?>(parent) ?? default;
                         InsertionBalance(current, ref parent!, grandParent!, greatGrandParent!);
                         SpecTopDown.AfterBalance<Node, T>(comparer, k0.Value, item, h1.Value, Pal.Heap<Node>(), root1.Value, root, current, par1.Value, parent, grandParent, greatGrandParent, order, m0.Value);
                     }
@@ -573,8 +573,8 @@ namespace System.Collections.Generic
             }
 
             SpecTopDown.AtEnd<Node, T>(comparer, k0.Value, item, Pal.Heap<Node>(), root, parent, grandParent, greatGrandParent, order);
-            Ghost<SpecHeap<Node>> hl = Pal.Heap<Node>();
-            Ghost<Seq<T>> k1 = SpecTopDown.Inserted(comparer, k0.Value, item);
+            var hl = Pal.Proof?.Snapshot(Pal.Heap<Node>()) ?? default;
+            var k1 = Pal.Proof?.Snapshot(SpecTopDown.Inserted(comparer, k0.Value, item)) ?? default;
             Debug.Assert(parent != null);
             // We're ready to insert the new node.
             Node node = new Node(item, NodeColor.Red);
@@ -591,15 +591,15 @@ namespace System.Collections.Generic
             // The new node will be red, so we will need to adjust colors if its parent is also red.
             if (parent.IsRed)
             {
-                Ghost<SpecHeap<Node>> h2 = Pal.Heap<Node>();
-                Ghost<Node?> root2 = root;
-                Ghost<Node?> par2 = parent;
+                var h2 = Pal.Proof?.Snapshot(Pal.Heap<Node>()) ?? default;
+                var root2 = Pal.Proof?.Snapshot<Node?>(root) ?? default;
+                var par2 = Pal.Proof?.Snapshot<Node?>(parent) ?? default;
                 InsertionBalance(node, ref parent!, grandParent!, greatGrandParent!);
                 SpecTopDown.AfterInsertBalance<Node, T>(comparer, k1.Value, h2.Value, Pal.Heap<Node>(), root2.Value, root, node, par2.Value, parent, greatGrandParent);
             }
 
             // The root node is always black.
-            Ghost<SpecHeap<Node>> h3 = Pal.Heap<Node>();
+            var h3 = Pal.Proof?.Snapshot(Pal.Heap<Node>()) ?? default;
             root.ColorBlack();
             SpecTopDown.FinishOk<Node, T>(comparer, k1.Value, h3.Value, Pal.Heap<Node>(), root);
             ++count;
@@ -644,7 +644,7 @@ namespace System.Collections.Generic
             Node? match = null;
             Node? parentOfMatch = null;
             bool foundMatch = false;
-            Ghost<Seq<T>> k0 = SpecSearchTree.Keys(Pal.Tree<(T, bool)>(root));
+            var k0 = Pal.Proof?.Snapshot(SpecSearchTree.Keys(Pal.Tree<(T, bool)>(root))) ?? default;
             SpecTopDownRemove.Start<Node, T>(comparer, k0.Value, item, Pal.Heap<Node>(), root);
             while (current != null)
             {
@@ -652,8 +652,8 @@ namespace System.Collections.Generic
                 Pal.Invariant(comparer == Pal.Old(this.SpecComparer) && count == Pal.Old(this.SpecCount) && version == SpecWrap.Int32(Pal.Old(this.SpecVersion) + 1));
                 Pal.Invariant(SpecTopDownRemove.RInv<Node, T>(comparer, k0.Value, item, Pal.Heap<Node>(), root, current, parent, grandParent, match, parentOfMatch, foundMatch));
                 SpecTopDownRemove.AtCur<Node, T>(comparer, k0.Value, item, Pal.Heap<Node>(), root, current, parent, grandParent, match, parentOfMatch, foundMatch);
-                Ghost<SpecHeap<Node>> h = Pal.Heap<Node>();
-                Ghost<SpecInt> m0 = SpecTopDownRemove.Measure<Node, T>(h.Value, root, current);
+                var h = Pal.Proof?.Snapshot(Pal.Heap<Node>()) ?? default;
+                var m0 = Pal.Proof?.Snapshot(SpecTopDownRemove.Measure<Node, T>(h.Value, root, current)) ?? default;
                 if (current.Is2Node)
                 {
                     // Fix up 2-node
@@ -683,14 +683,14 @@ namespace System.Collections.Generic
                                 parent.RotateRight();
                             }
 
-                            Ghost<SpecHeap<Node>> ha1 = Pal.Heap<Node>();
+                            var ha1 = Pal.Proof?.Snapshot(Pal.Heap<Node>()) ?? default;
                             SpecTopDownRemove.AMid<Node, T>(comparer, k0.Value, item, h.Value, ha1.Value, root, current, parent, grandParent, match, parentOfMatch, sibling, foundMatch);
                             parent.ColorRed();
-                            Ghost<SpecHeap<Node>> ha2 = Pal.Heap<Node>();
+                            var ha2 = Pal.Proof?.Snapshot(Pal.Heap<Node>()) ?? default;
                             SpecTopDownRemove.ARed<Node, T>(comparer, k0.Value, item, h.Value, ha1.Value, ha2.Value, root, current, parent, grandParent, match, parentOfMatch, sibling, foundMatch);
                             sibling.ColorBlack(); // The red parent can't have black children.
-                            Ghost<SpecHeap<Node>> ha3 = Pal.Heap<Node>();
-                            Ghost<Node?> roota = root;
+                            var ha3 = Pal.Proof?.Snapshot(Pal.Heap<Node>()) ?? default;
+                            var roota = Pal.Proof?.Snapshot<Node?>(root) ?? default;
                             // `sibling` becomes the child of `grandParent` or `root` after rotation. Update the link from that node.
                             ReplaceChildOrRoot(grandParent, parent, sibling);
                             SpecTopDownRemove.AEnd<Node, T>(comparer, k0.Value, item, h.Value, ha1.Value, ha2.Value, ha3.Value, Pal.Heap<Node>(), roota.Value, root, current, parent, grandParent, match, parentOfMatch, sibling, foundMatch);
@@ -708,7 +708,7 @@ namespace System.Collections.Generic
                         SpecTopDownRemove.AtMid<Node, T>(comparer, k0.Value, item, Pal.Heap<Node>(), root, current, parent, grandParent, match, parentOfMatch, sibling, foundMatch, m0.Value);
                         Debug.Assert(Node.IsNonNullBlack(sibling));
 
-                        Ghost<SpecHeap<Node>> hb = Pal.Heap<Node>();
+                        var hb = Pal.Proof?.Snapshot(Pal.Heap<Node>()) ?? default;
                         if (sibling.Is2Node)
                         {
                             parent.Merge2Nodes();
@@ -719,19 +719,19 @@ namespace System.Collections.Generic
                             // `current` is a 2-node and `sibling` is either a 3-node or a 4-node.
                             // We can change the color of `current` to red by some rotation.
                             Node newGrandParent = parent.Rotate(parent.GetRotation(current, sibling))!;
-                            Ghost<SpecHeap<Node>> hb1 = Pal.Heap<Node>();
+                            var hb1 = Pal.Proof?.Snapshot(Pal.Heap<Node>()) ?? default;
                             SpecTopDownRemove.BRot<Node, T>(comparer, k0.Value, item, hb.Value, hb1.Value, root, current, parent, grandParent, match, parentOfMatch, sibling, newGrandParent, foundMatch, m0.Value);
 
                             newGrandParent.Color = parent.Color;
-                            Ghost<SpecHeap<Node>> hb2 = Pal.Heap<Node>();
+                            var hb2 = Pal.Proof?.Snapshot(Pal.Heap<Node>()) ?? default;
                             SpecTopDownRemove.BColW<Node, T>(comparer, k0.Value, item, hb.Value, hb1.Value, hb2.Value, root, current, parent, grandParent, match, parentOfMatch, sibling, newGrandParent, foundMatch, m0.Value);
                             parent.ColorBlack();
-                            Ghost<SpecHeap<Node>> hb3 = Pal.Heap<Node>();
+                            var hb3 = Pal.Proof?.Snapshot(Pal.Heap<Node>()) ?? default;
                             SpecTopDownRemove.BBlk<Node, T>(comparer, k0.Value, item, hb.Value, hb1.Value, hb2.Value, hb3.Value, root, current, parent, grandParent, match, parentOfMatch, sibling, newGrandParent, foundMatch, m0.Value);
                             current.ColorRed();
-                            Ghost<SpecHeap<Node>> hb4 = Pal.Heap<Node>();
+                            var hb4 = Pal.Proof?.Snapshot(Pal.Heap<Node>()) ?? default;
                             SpecTopDownRemove.BCur<Node, T>(comparer, k0.Value, item, hb.Value, hb1.Value, hb2.Value, hb3.Value, hb4.Value, root, current, parent, grandParent, match, parentOfMatch, sibling, newGrandParent, foundMatch, m0.Value);
-                            Ghost<Node?> rootb = root;
+                            var rootb = Pal.Proof?.Snapshot<Node?>(root) ?? default;
 
                             ReplaceChildOrRoot(grandParent, parent, newGrandParent);
                             SpecTopDownRemove.BEnd<Node, T>(comparer, k0.Value, item, hb.Value, hb1.Value, hb2.Value, hb3.Value, hb4.Value, Pal.Heap<Node>(), rootb.Value, root, current, parent, grandParent, match, parentOfMatch, sibling, newGrandParent, foundMatch, m0.Value);
@@ -762,18 +762,18 @@ namespace System.Collections.Generic
             }
 
             SpecTopDownRemove.After<Node, T>(comparer, k0.Value, item, Pal.Heap<Node>(), root, parent, grandParent, match, parentOfMatch, foundMatch);
-            Ghost<Seq<T>> k1 = SpecTopDownRemove.Removed(comparer, k0.Value, item);
+            var k1 = Pal.Proof?.Snapshot(SpecTopDownRemove.Removed(comparer, k0.Value, item)) ?? default;
             // Move successor to the matching node position and replace links.
             if (match != null)
             {
-                Ghost<SpecHeap<Node>> hr = Pal.Heap<Node>();
-                Ghost<Node?> rootr = root;
+                var hr = Pal.Proof?.Snapshot(Pal.Heap<Node>()) ?? default;
+                var rootr = Pal.Proof?.Snapshot<Node?>(root) ?? default;
                 ReplaceNode(match, parentOfMatch!, parent!, grandParent!);
                 SpecTopDownRemove.Replaced<Node, T>(comparer, k0.Value, item, hr.Value, Pal.Heap<Node>(), rootr.Value, root, match, parentOfMatch, parent, grandParent);
                 --count;
             }
 
-            Ghost<SpecHeap<Node>> hf = Pal.Heap<Node>();
+            var hf = Pal.Proof?.Snapshot(Pal.Heap<Node>()) ?? default;
             root?.ColorBlack();
             SpecTopDownRemove.Finish<Node, T>(comparer, k1.Value, hf.Value, Pal.Heap<Node>(), root);
             return foundMatch;
@@ -832,8 +832,8 @@ namespace System.Collections.Generic
             }
 
             count += index; // Make `count` the upper bound.
-            Ghost<SpecInt> i0 = (SpecInt)index;
-            Ghost<Seq<T>> a0 = Pal.Contents(array);
+            var i0 = Pal.Proof?.Snapshot((SpecInt)index) ?? default;
+            var a0 = Pal.Proof?.Snapshot(Pal.Contents(array)) ?? default;
 
             InOrderTreeWalk(node =>
             {
@@ -928,9 +928,9 @@ namespace System.Collections.Generic
             Debug.Assert(parent != null);
             Debug.Assert(grandParent != null);
 
-            Ghost<SpecHeap<Node>> h0 = Pal.Heap<Node>();
-            Ghost<Node?> root0 = root;
-            Ghost<Node> parent0 = parent;
+            var h0 = Pal.Proof?.Snapshot(Pal.Heap<Node>()) ?? default;
+            var root0 = Pal.Proof?.Snapshot<Node?>(root) ?? default;
+            var parent0 = Pal.Proof?.Snapshot(parent) ?? default;
             SpecTopDown.BalStart<Node, T>(h0.Value, root, current, parent, grandParent, greatGrandParent);
             SpecTopDown.BalGgp<Node, T>(h0.Value, root, current, parent, grandParent, greatGrandParent);
             bool parentIsOnRight = grandParent.Right == parent;
@@ -951,15 +951,15 @@ namespace System.Collections.Generic
                 parent = greatGrandParent;
             }
 
-            Ghost<SpecHeap<Node>> h1 = Pal.Heap<Node>();
+            var h1 = Pal.Proof?.Snapshot(Pal.Heap<Node>()) ?? default;
             SpecTopDown.BalMid<Node, T>(h0.Value, h1.Value, root0.Value, current, parent0.Value, grandParent, greatGrandParent, newChildOfGreatGrandParent, currentIsOnRight, parentIsOnRight);
 
             // `grandParent` will become a child of either `parent` of `current`.
             grandParent.ColorRed();
-            Ghost<SpecHeap<Node>> h2 = Pal.Heap<Node>();
+            var h2 = Pal.Proof?.Snapshot(Pal.Heap<Node>()) ?? default;
             SpecTopDown.BalRed<Node, T>(h0.Value, h1.Value, h2.Value, root0.Value, current, parent0.Value, grandParent, greatGrandParent, newChildOfGreatGrandParent, currentIsOnRight, parentIsOnRight);
             newChildOfGreatGrandParent.ColorBlack();
-            Ghost<SpecHeap<Node>> h3 = Pal.Heap<Node>();
+            var h3 = Pal.Proof?.Snapshot(Pal.Heap<Node>()) ?? default;
 
             ReplaceChildOrRoot(greatGrandParent, grandParent, newChildOfGreatGrandParent);
             SpecTopDown.BalEnd<Node, T>(h0.Value, h1.Value, h2.Value, h3.Value, Pal.Heap<Node>(), root0.Value, root, current, parent0.Value, parent, grandParent, greatGrandParent, newChildOfGreatGrandParent, currentIsOnRight, parentIsOnRight);
@@ -998,9 +998,9 @@ namespace System.Collections.Generic
         {
             Debug.Assert(match != null);
 
-            Ghost<SpecHeap<Node>> h0 = Pal.Heap<Node>();
-            Ghost<Node?> root0 = root;
-            Ghost<Node> succ0 = successor;
+            var h0 = Pal.Proof?.Snapshot(Pal.Heap<Node>()) ?? default;
+            var root0 = Pal.Proof?.Snapshot<Node?>(root) ?? default;
+            var succ0 = Pal.Proof?.Snapshot(successor) ?? default;
             SpecTopDownRemove.RnStart<Node, T>(h0.Value, root, match, parentOfMatch, successor, parentOfSuccessor);
             if (successor == match)
             {
@@ -1016,7 +1016,7 @@ namespace System.Collections.Generic
                 Debug.Assert((successor.Right == null && successor.IsRed) || (successor.Right!.IsRed && successor.IsBlack));
 
                 successor.Right?.ColorBlack();
-                Ghost<SpecHeap<Node>> h1 = Pal.Heap<Node>();
+                var h1 = Pal.Proof?.Snapshot(Pal.Heap<Node>()) ?? default;
 
                 if (parentOfSuccessor != match)
                 {
@@ -1029,9 +1029,9 @@ namespace System.Collections.Generic
                 SpecTopDownRemove.RnB<Node, T>(h0.Value, h1.Value, Pal.Heap<Node>(), root0.Value, match, parentOfMatch, successor, parentOfSuccessor);
             }
 
-            Ghost<SpecHeap<Node>> h4 = Pal.Heap<Node>();
+            var h4 = Pal.Proof?.Snapshot(Pal.Heap<Node>()) ?? default;
             successor?.Color = match.Color;
-            Ghost<SpecHeap<Node>> h5 = Pal.Heap<Node>();
+            var h5 = Pal.Proof?.Snapshot(Pal.Heap<Node>()) ?? default;
 
             ReplaceChildOrRoot(parentOfMatch, match, successor!);
             SpecTopDownRemove.RnDone<Node, T>(h0.Value, h4.Value, h5.Value, Pal.Heap<Node>(), root0.Value, root, match, parentOfMatch, succ0.Value, parentOfSuccessor, successor);
@@ -1653,7 +1653,7 @@ namespace System.Collections.Generic
                 {
                     T? min = Min;
                     T? max = Max;
-                    Ghost<Seq<T>> s0 = this.SpecItems;
+                    var s0 = Pal.Proof?.Snapshot(this.SpecItems) ?? default;
                     SpecSetOps.ExceptWhole(this.SpecComparer, s0.Value, asSorted.SpecItems);
                     foreach (T item in other)
                     {
@@ -2205,7 +2205,7 @@ namespace System.Collections.Generic
             ArgumentNullException.ThrowIfNull(match);
 
             List<T> matches = new List<T>(this.Count);
-            Ghost<Seq<T>> s0 = this.SpecItems;
+            var s0 = Pal.Proof?.Snapshot(this.SpecItems) ?? default;
 
             BreadthFirstTreeWalk(n =>
             {
@@ -2217,7 +2217,7 @@ namespace System.Collections.Generic
                 return true;
             });
 
-            Ghost<Seq<T>> m0 = matches.Items;
+            var m0 = Pal.Proof?.Snapshot(matches.Items) ?? default;
             SpecSetFilter.RemovingStart(this.SpecComparer, s0.Value, m0.Value);
 
             // Enumerate the results of the breadth-first walk in reverse in an attempt to lower cost.
@@ -2480,7 +2480,7 @@ namespace System.Collections.Generic
 #if DEBUG
                 Debug.Assert(count == GetCount());
 #endif
-                Ghost<SpecHeap<Node>> h0 = Pal.Heap<Node>();
+                var h0 = Pal.Proof?.Snapshot(Pal.Heap<Node>()) ?? default;
                 Node newRoot = ShallowClone();
 
                 var pendingNodes = new Stack<(Node source, Node target)>(2 * Log2(count) + 2);
@@ -2497,9 +2497,9 @@ namespace System.Collections.Generic
 
                     if (next.source.Left is Node left)
                     {
-                        Ghost<SpecHeap<Node>> h = Pal.Heap<Node>();
+                        var h = Pal.Proof?.Snapshot(Pal.Heap<Node>()) ?? default;
                         clonedNode = left.ShallowClone();
-                        Ghost<SpecHeap<Node>> h1 = Pal.Heap<Node>();
+                        var h1 = Pal.Proof?.Snapshot(Pal.Heap<Node>()) ?? default;
                         next.target.Left = clonedNode;
                         SpecClone.Link<Node>(true, h0.Value, this, h.Value, h1.Value, Pal.Heap<Node>(), newRoot, pendingNodes.Items, next, clonedNode);
                         pendingNodes.Push((left, clonedNode));
@@ -2507,9 +2507,9 @@ namespace System.Collections.Generic
 
                     if (next.source.Right is Node right)
                     {
-                        Ghost<SpecHeap<Node>> h = Pal.Heap<Node>();
+                        var h = Pal.Proof?.Snapshot(Pal.Heap<Node>()) ?? default;
                         clonedNode = right.ShallowClone();
-                        Ghost<SpecHeap<Node>> h1 = Pal.Heap<Node>();
+                        var h1 = Pal.Proof?.Snapshot(Pal.Heap<Node>()) ?? default;
                         next.target.Right = clonedNode;
                         SpecClone.Link<Node>(false, h0.Value, this, h.Value, h1.Value, Pal.Heap<Node>(), newRoot, pendingNodes.Items, next, clonedNode);
                         pendingNodes.Push((right, clonedNode));
@@ -2588,7 +2588,7 @@ namespace System.Collections.Generic
             [Ensures("SpecTopDownRemove.RotatedN<SortedSet<T>.Node, T, TreeRotation>(Pal.Old(Pal.Heap<SortedSet<T>.Node>()), Pal.Heap<SortedSet<T>.Node>(), @this, Result, rotation)")]
             public Node? Rotate(TreeRotation rotation)
             {
-                Ghost<SpecHeap<Node>> h0 = Pal.Heap<Node>();
+                var h0 = Pal.Proof?.Snapshot(Pal.Heap<Node>()) ?? default;
                 Node removeRed;
                 switch (rotation)
                 {
@@ -2880,7 +2880,7 @@ namespace System.Collections.Generic
                     return false;
                 }
 
-                Ghost<Seq<T>> p0 = SpecWalk.Pending<Node, T>(_reverse, Pal.Heap<Node>(), _stack.Items);
+                var p0 = Pal.Proof?.Snapshot(SpecWalk.Pending<Node, T>(_reverse, Pal.Heap<Node>(), _stack.Items)) ?? default;
                 Pal.Assert(SpecWalk.Pending<Node, T>(_reverse, Pal.Heap<Node>(), _stack.Items) == Pal.Slice(p0.Value, 0, p0.Value.Length));
                 SpecWalk.PopAt<Node, T>(_reverse, Pal.Heap<Node>(), _stack.Items, p0.Value, 0);
                 _current = _stack.Pop();

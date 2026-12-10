@@ -527,8 +527,8 @@ namespace System.Collections.Generic
                     item is not null ? comparer!.GetHashCode(item) :
                     0;
 
-                Ghost<Seq<T>> items0 = ItemsOf(Pal.Contents(entries), _count);
-                Ghost<int> length0 = entries.Length; // the measure may not name a field the loop writes (F3)
+                var items0 = Pal.Proof?.Snapshot(ItemsOf(Pal.Contents(entries), _count)) ?? default;
+                var length0 = Pal.Proof?.Snapshot(entries.Length) ?? default; // the measure may not name a field the loop writes (F3)
                 SearchLastStart(Pal.Contents(_buckets), Pal.Contents(entries), _count, _freeList, _freeCount, comparer, item);
                 ref int bucket = ref GetBucketRef(hashCode);
                 int i = bucket - 1; // Value in buckets is 1-based
@@ -550,8 +550,8 @@ namespace System.Collections.Generic
                     if (entry.HashCode == hashCode && (comparer?.Equals(entry.Value, item) ?? EqualityComparer<T>.Default.Equals(entry.Value, item)))
                     {
                         SearchNext(Pal.Contents(_buckets), Pal.Contents(entries), _count, _freeList, _freeCount, comparer, item, i, collisionCount, last);
-                        Ghost<Seq<int>> buckets0 = Pal.Contents(_buckets);
-                        Ghost<Seq<Entry>> entries0 = Pal.Contents(entries);
+                        var buckets0 = Pal.Proof?.Snapshot(Pal.Contents(_buckets)) ?? default;
+                        var entries0 = Pal.Proof?.Snapshot(Pal.Contents(entries)) ?? default;
                         if (last < 0)
                         {
                             bucket = entry.Next + 1; // Value in buckets is 1-based
@@ -2132,8 +2132,8 @@ namespace System.Collections.Generic
                     ThrowHelper.ThrowInvalidOperationException_InvalidOperation_EnumFailedVersion();
                 }
 
-                Ghost<int> index0 = _index;
-                Ghost<Seq<T>> before = ItemsOf(Pal.Contents(_hashSet._entries), Math.Min(_index, _hashSet._count));
+                var index0 = Pal.Proof?.Snapshot(_index) ?? default;
+                var before = Pal.Proof?.Snapshot(ItemsOf(Pal.Contents(_hashSet._entries), Math.Min(_index, _hashSet._count))) ?? default;
                 // Use unsigned comparison since we set index to dictionary.count+1 when the enumeration ends.
                 // dictionary.count+1 could be negative if dictionary.count is int.MaxValue
                 while ((uint)_index < (uint)_hashSet._count)
