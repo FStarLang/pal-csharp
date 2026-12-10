@@ -904,9 +904,10 @@ This is the shape §9 uses to give a user-defined ownership predicate a C# face.
 public static int Lookup(int[] a, int i, Ghost<Seq<int>> shadow = default) { … }
 ```
 
-`Ghost<T>` is an empty `readonly struct` with an implicit conversion from `T`, so a caller
-may pass a real value, or omit the argument entirely. It erases to a Pulse implicit
-(`#shadow: erased t`).
+`Ghost<T>` is an empty `readonly struct` with an implicit conversion from `T`.
+Omit the ghost argument on an executable call: C# would evaluate an explicit argument
+before the conversion. The proof infers the Pulse implicit (`#shadow: erased t`).
+An erased call such as a `[Conditional("PAL")]` lemma may take an explicit witness.
 
 Ghost parameters must come last, so that callers can omit them. A ghost argument is
 resolved by unification, which means one that appears **only** in the pure part of a
@@ -916,12 +917,17 @@ C# (`translation.md` §8).
 In a *spec string* you write the parameter's name and nothing else — `[Ensures("result ==
 xs.Length")]` — because a spec string is bound against parameters that are already
 unwrapped. In a *statement*-position specification (`Pal.Invariant`, `Pal.Decreases`, a
-`[Lemma]` argument) you are writing ordinary C#, where `Ghost<T>` is a real type, so write
+`[Conditional("PAL")]` lemma argument) you are writing ordinary C#, where `Ghost<T>` is a real type, so write
 `xs.Value`. The `.Value` is transparent: it means exactly what `xs` means.
 
-A `Ghost<T>` *local*, initialised and never assigned, is a snapshot: `Ghost<Seq<int>> before
-= Pal.Contents(a);` names the contents at that point for later ghost statements, and has no
-run-time existence (translation.md R24.12).
+A ghost *local* captures a value at its declaration:
+`var before = Pal.Proof?.Snapshot(Pal.Contents(a)) ?? default;`.
+In later ghost statements use `before.Value`. `Pal.Proof` is a constant null receiver:
+stock C# skips the argument, while PAL binds it as a proof-only value. A direct
+initializer such as `Ghost<Seq<int>> before = Pal.Contents(a);` is rejected: it would
+evaluate `Pal.Contents(a)` at runtime. Use an explicit type argument such as
+`Snapshot<Node?>(root)` when the proof needs a nullable type even though C# knows
+`root` is non-null at that point. Snapshots cannot be reassigned (translation.md R24.12).
 
 ---
 
@@ -1296,7 +1302,7 @@ is that heap (`SpecHeap<Node>`), and a ghost local snapshots it between steps:
 private void InsertionBalance(Node current, ref Node parent, Node grandParent,
                               [AllowNull] Node greatGrandParent)
 {
-    Ghost<SpecHeap<Node>> h0 = Pal.Heap<Node>();
+    var h0 = Pal.Proof?.Snapshot(Pal.Heap<Node>()) ?? default;
     ...
 }
 ```

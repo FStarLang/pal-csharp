@@ -73,6 +73,10 @@ public static class Program
         Check(a is [1, 2, 5, 5, 6, 9], "InsertionSort sorts");
 
         Check(Annotated.Identity(42) == 42, "Identity with an omitted ghost argument");
+
+        int[] first = [1, 2, 3];
+        Search.SetFirst(first, 9);
+        Check(first is [9, 2, 3], "SetFirst changes only the first element");
     }
 
     // -- 2. No annotation survives into the IL. -----------------------------
@@ -99,6 +103,13 @@ public static class Program
         var sort = typeof(Annotated).GetMethod(nameof(Annotated.InsertionSort))!;
         Check(!CalleesOf(sort).Any(), $"InsertionSort emits calls: " +
               string.Join(", ", CalleesOf(sort).Select(m => m.Name)));
+
+        var setFirst = typeof(Search).GetMethod(nameof(Search.SetFirst))!;
+        var calls = CalleesOf(setFirst);
+        Check(calls.Count == 0, "SetFirst emits calls: " + string.Join(", ", calls.Select(m => m.Name)));
+
+        var ringStep = typeof(Annotated).GetMethod(nameof(Annotated.RingProofStep))!;
+        Check(CalleesOf(ringStep).Count == 0, "RingProofStep emits neither the region lemma nor its arguments");
     }
 
     // -- 3. But the attributes themselves are still there, for the tool. ----

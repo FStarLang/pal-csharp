@@ -1031,7 +1031,9 @@ contents existential.
 
 **R4.5 (ghost parameters).** A parameter of type `Ghost<G>` (necessarily optional, so C#
 callers may omit it) emits an erased implicit `(#g: erased ⟦G⟧)` and is erased from the
-runtime signature. Equivalently `[GhostArg("G g")]`.
+runtime signature. Equivalently `[GhostArg("G g")]`. Omit this argument on executable
+calls (PALCS0716): passing an expression explicitly would evaluate it in C#.
+`[Conditional("PAL")]` lemma calls can take explicit witnesses because C# erases the entire call.
 
 *Known limitation, shared with PAL.* An implicit binder is resolved by unification at the
 call site, so a ghost argument that appears only in the **pure** part of a contract is not
@@ -4803,10 +4805,11 @@ had to spell its segment out by hand for want of it.
 **R14.1b — `Ghost<T>.Value` is transparent.** `Ghost<T>` erases to `T` in a type (R14.1) and
 a spec string is bound against parameters that are *already* unwrapped, so a spec string
 never writes `.Value` at all. But a specification written in **statement position** —
-`Pal.Invariant(…)`, `Pal.Decreases(…)`, a `[Lemma]` argument — is an ordinary C# expression,
+`Pal.Invariant(…)`, `Pal.Decreases(…)`, a `[Conditional("PAL")]` lemma argument — is an ordinary C# expression,
 where `Ghost<T>` is a real type and C# demands the projection. Nothing about the *meaning*
 changes when it is written, so nothing in the translation does either: `g.Value` lowers to
-whatever `g` lowers to.
+whatever `g` lowers to. This transparency holds only in proof expressions, including a
+snapshot payload (R24.12). An executable read is refused (PALCS0717): the C# getter throws.
 
 ### 14.2 Type parameters are binders
 
@@ -6569,10 +6572,12 @@ defaults for the type parameters that `Entry` mentions (R22.22).
 
 ### R24.12 Ghost locals
 
-A local of type `Ghost<T>` that is initialised and never assigned is a ghost `let`. It names
-a specification value fixed at its declaration (`Ghost<Seq<int>> before = Pal.Contents(a);`)
-that later ghost statements can mention, and it has no run-time existence. A snapshot of
-a machine integer (`Ghost<int> length0 = entries.Length;`) is its mathematical value, an
+A local of type `Ghost<T>` declared as `var before = Pal.Proof?.Snapshot(Pal.Contents(a)) ?? default;`
+is a ghost `let`. PAL recognizes the `Proof` receiver and `Snapshot` method by symbol.
+It binds the argument at this point, not at a later read of `before.Value`. In stock
+C#, the receiver is constant null, so the argument is not evaluated. Other ghost-local
+initializers and subsequent writes are rejected. A snapshot of
+a machine integer (`var length0 = Pal.Proof?.Snapshot(entries.Length) ?? default;`) is its mathematical value, an
 F* `int`, as every machine integer in a specification is. A loop that writes a field may
 not name that field in its measure (F3), so a snapshot is how such a loop is measured:
 `Pal.Invariant(entries.Length == length0.Value); Pal.Decreases(length0.Value - n);`.
@@ -7469,7 +7474,7 @@ with `==`. `Pal.Heap<K>()` is the heap the enclosing method holds:
 * in `ensures`, the heap on exit;
 * in a ghost statement or a loop invariant, the heap at that point.
 
-`Ghost<SpecHeap<K>> h1 = Pal.Heap<K>();` snapshots an intermediate heap, so that a ghost step
+`var h1 = Pal.Proof?.Snapshot(Pal.Heap<K>()) ?? default;` snapshots an intermediate heap, so that a ghost step
 can relate two heaps of the same body. In a method of a region's owner, `Pal.Heap<K>()` is
 the owner's heap (R27.13).
 

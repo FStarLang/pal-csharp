@@ -881,9 +881,9 @@ namespace System.Collections.Generic
             }
 
             int count = _count;
-            Ghost<Seq<TKey>> keys0 = KeysOf(Pal.Contents(_entries), count);
-            Ghost<Seq<TValue>> values0 = ValuesOf(Pal.Contents(_entries), count);
-            Ghost<int> capacity0 = Pal.Contents(_entries).Length;
+            var keys0 = Pal.Proof?.Snapshot(KeysOf(Pal.Contents(_entries), count)) ?? default;
+            var values0 = Pal.Proof?.Snapshot(ValuesOf(Pal.Contents(_entries), count)) ?? default;
+            var capacity0 = Pal.Proof?.Snapshot(Pal.Contents(_entries).Length) ?? default;
             OpenOk(Pal.Contents(_buckets), Pal.Contents(_entries), count, _comparer);
 
             // The _entries array is ordered, so we need to insert the new entry at the specified index. That means
@@ -900,14 +900,14 @@ namespace System.Collections.Generic
                 Pal.Invariant(Wfm(Pal.Contents(_buckets), Pal.Contents(_entries), count + 1, i + 1, _comparer));
                 Pal.Invariant(Keysh(Pal.Contents(_entries), count + 1, i + 1) == keys0.Value);
                 Pal.Invariant(Valuesh(Pal.Contents(_entries), count + 1, i + 1) == values0.Value);
-                Ghost<Seq<Entry>> e1 = Pal.Contents(_entries);
+                var e1 = Pal.Proof?.Snapshot(Pal.Contents(_entries)) ?? default;
                 entries[i + 1] = entries[i];
                 HoleEq(Pal.Contents(_buckets), e1.Value, Pal.Contents(_entries), count + 1, i + 1, _comparer);
                 UpdateBucketIndex(i, shiftAmount: 1);
             }
 
             // Store the new key/value pair.
-            Ghost<Seq<Entry>> e2 = Pal.Contents(_entries);
+            var e2 = Pal.Proof?.Snapshot(Pal.Contents(_entries)) ?? default;
             Pal.Assert(Keysh(e2.Value, count + 1, index) == keys0.Value && Valuesh(e2.Value, count + 1, index) == values0.Value);
             ref Entry entry = ref entries[index];
             entry.HashCode = hashCode;
@@ -915,8 +915,8 @@ namespace System.Collections.Generic
             entry.Value = value;
             HoleEq(Pal.Contents(_buckets), e2.Value, Pal.Contents(_entries), count + 1, index, _comparer);
             Pal.Assert(Keysh(Pal.Contents(_entries), count + 1, index) == keys0.Value && Valuesh(Pal.Contents(_entries), count + 1, index) == values0.Value);
-            Ghost<Seq<int>> b3 = Pal.Contents(_buckets);
-            Ghost<Seq<Entry>> e3 = Pal.Contents(_entries);
+            var b3 = Pal.Proof?.Snapshot(Pal.Contents(_buckets)) ?? default;
+            var e3 = Pal.Proof?.Snapshot(Pal.Contents(_entries)) ?? default;
             WfmHead(Pal.Contents(_buckets), Pal.Contents(_entries), count + 1, index, _comparer, Bof(Pal.Contents(_entries), index));
             PushEntryIntoBucket(ref entry, index);
             FillStep(b3.Value, Pal.Contents(_buckets), e3.Value, Pal.Contents(_entries), count + 1, index, _comparer);
@@ -1332,9 +1332,9 @@ namespace System.Collections.Generic
                 ThrowHelper.ThrowIndexArgumentOutOfRange();
             }
 
-            Ghost<Seq<TKey>> keys0 = KeysOf(Pal.Contents(_entries), count);
-            Ghost<Seq<TValue>> values0 = ValuesOf(Pal.Contents(_entries), count);
-            Ghost<int> capacity0 = Pal.Contents(_entries).Length;
+            var keys0 = Pal.Proof?.Snapshot(KeysOf(Pal.Contents(_entries), count)) ?? default;
+            var values0 = Pal.Proof?.Snapshot(ValuesOf(Pal.Contents(_entries), count)) ?? default;
+            var capacity0 = Pal.Proof?.Snapshot(Pal.Contents(_entries).Length) ?? default;
             KeyshDel(Pal.Contents(_entries), count, index);
 
             // Remove from the associated bucket chain the entry that lives at the specified index.
@@ -1353,13 +1353,13 @@ namespace System.Collections.Generic
                 Pal.Invariant(Wfm(Pal.Contents(_buckets), Pal.Contents(_entries), count, i - 1, _comparer));
                 Pal.Invariant(Keysh(Pal.Contents(_entries), count, i - 1) == DelK(keys0.Value, index));
                 Pal.Invariant(Valuesh(Pal.Contents(_entries), count, i - 1) == DelV(values0.Value, index));
-                Ghost<Seq<Entry>> e1 = Pal.Contents(_entries);
+                var e1 = Pal.Proof?.Snapshot(Pal.Contents(_entries)) ?? default;
                 entries[i - 1] = entries[i];
                 HoleEq(Pal.Contents(_buckets), e1.Value, Pal.Contents(_entries), count, i - 1, _comparer);
                 UpdateBucketIndex(i, shiftAmount: -1);
             }
 
-            Ghost<Seq<Entry>> e2 = Pal.Contents(_entries);
+            var e2 = Pal.Proof?.Snapshot(Pal.Contents(_entries)) ?? default;
             entries[--_count] = default;
             CloseOk(Pal.Contents(_buckets), e2.Value, Pal.Contents(_entries), count, _comparer);
             _version++;
@@ -1414,8 +1414,8 @@ namespace System.Collections.Generic
             ArgumentNullException.ThrowIfNull(key);
 
             Debug.Assert(_entries is not null);
-            Ghost<Seq<TKey>> keys0 = KeysOf(Pal.Contents(_entries), _count);
-            Ghost<Seq<TValue>> values0 = ValuesOf(Pal.Contents(_entries), _count);
+            var keys0 = Pal.Proof?.Snapshot(KeysOf(Pal.Contents(_entries), _count)) ?? default;
+            var values0 = Pal.Proof?.Snapshot(ValuesOf(Pal.Contents(_entries), _count)) ?? default;
             KeyshDel(Pal.Contents(_entries), _count, index);
             ref Entry e = ref _entries[index];
 
@@ -1452,13 +1452,13 @@ namespace System.Collections.Generic
             // (we could check for this, but in a properly balanced dictionary the chances should
             // be low for a match, so it's not worth it).
             RemoveEntryFromBucket(index);
-            Ghost<Seq<Entry>> e2 = Pal.Contents(_entries);
+            var e2 = Pal.Proof?.Snapshot(Pal.Contents(_entries)) ?? default;
             e.HashCode = hashCode;
             e.Key = key;
             e.Value = value;
             HoleEq(Pal.Contents(_buckets), e2.Value, Pal.Contents(_entries), _count, index, _comparer);
-            Ghost<Seq<int>> b3 = Pal.Contents(_buckets);
-            Ghost<Seq<Entry>> e3 = Pal.Contents(_entries);
+            var b3 = Pal.Proof?.Snapshot(Pal.Contents(_buckets)) ?? default;
+            var e3 = Pal.Proof?.Snapshot(Pal.Contents(_entries)) ?? default;
             WfmHead(Pal.Contents(_buckets), Pal.Contents(_entries), _count, index, _comparer, Bof(Pal.Contents(_entries), index));
             PushEntryIntoBucket(ref e, index);
             FillStep(b3.Value, Pal.Contents(_buckets), e3.Value, Pal.Contents(_entries), _count, index, _comparer);
@@ -1612,9 +1612,9 @@ namespace System.Collections.Generic
             // Get the entry to be removed and the associated bucket.
             Entry entry = entries[entryIndex];
             ref int bucket = ref GetBucket(entry.HashCode);
-            Ghost<Seq<int>> buckets0 = Pal.Contents(_buckets);
-            Ghost<Seq<Entry>> entries0 = Pal.Contents(entries);
-            Ghost<int> length0 = entries.Length;
+            var buckets0 = Pal.Proof?.Snapshot(Pal.Contents(_buckets)) ?? default;
+            var entries0 = Pal.Proof?.Snapshot(Pal.Contents(entries)) ?? default;
+            var length0 = Pal.Proof?.Snapshot(entries.Length) ?? default;
             WfNext(Pal.Contents(_buckets), Pal.Contents(entries), _count, entryIndex, _comparer);
 
             if (bucket == entryIndex + 1)
@@ -1694,10 +1694,10 @@ namespace System.Collections.Generic
 
             Entry entry = entries[entryIndex];
             ref int bucket = ref GetBucket(entry.HashCode);
-            Ghost<Seq<int>> buckets0 = Pal.Contents(_buckets);
-            Ghost<Seq<Entry>> entries0 = Pal.Contents(entries);
-            Ghost<int> m = _count + (shiftAmount + 1) / 2;
-            Ghost<int> length0 = entries.Length;
+            var buckets0 = Pal.Proof?.Snapshot(Pal.Contents(_buckets)) ?? default;
+            var entries0 = Pal.Proof?.Snapshot(Pal.Contents(entries)) ?? default;
+            var m = Pal.Proof?.Snapshot(_count + (shiftAmount + 1) / 2) ?? default;
+            var length0 = Pal.Proof?.Snapshot(entries.Length) ?? default;
 
             if (bucket == entryIndex + 1)
             {
@@ -1801,8 +1801,8 @@ namespace System.Collections.Generic
 
             // Copy the existing entries to the new entries array.
             int count = _count;
-            Ghost<Seq<int>> oldBuckets = Pal.Contents(_buckets);
-            Ghost<Seq<Entry>> oldEntries = Pal.Contents(_entries);
+            var oldBuckets = Pal.Proof?.Snapshot(Pal.Contents(_buckets)) ?? default;
+            var oldEntries = Pal.Proof?.Snapshot(Pal.Contents(_entries)) ?? default;
             if (_entries is not null)
             {
                 Array.Copy(_entries, newEntries, count);
@@ -1841,8 +1841,8 @@ namespace System.Collections.Generic
                 Pal.Invariant(Wf(Pal.Contents(_buckets), Pal.Contents(newEntries), i, _comparer));
                 Pal.Invariant(SameKvh(Pal.Contents(newEntries), oldEntries.Value, count));
                 Pal.Invariant(Pal.Implies(count > 0, Wf(oldBuckets.Value, oldEntries.Value, count, _comparer)));
-                Ghost<Seq<int>> bs0 = Pal.Contents(_buckets);
-                Ghost<Seq<Entry>> es0 = Pal.Contents(newEntries);
+                var bs0 = Pal.Proof?.Snapshot(Pal.Contents(_buckets)) ?? default;
+                var es0 = Pal.Proof?.Snapshot(Pal.Contents(newEntries)) ?? default;
                 WfHead(Pal.Contents(_buckets), Pal.Contents(newEntries), i, _comparer, Bof(Pal.Contents(newEntries), i));
                 PushEntryIntoBucket(ref newEntries[i], i);
                 PushStep(bs0.Value, Pal.Contents(_buckets), es0.Value, Pal.Contents(newEntries), oldBuckets.Value, oldEntries.Value, i, count, _comparer);
@@ -1939,7 +1939,7 @@ namespace System.Collections.Generic
                 throw new ArgumentException(SR.Arg_ArrayPlusOffTooSmall);
             }
 
-            Ghost<int> start = arrayIndex;
+            var start = Pal.Proof?.Snapshot(arrayIndex) ?? default;
             for (int i = 0; i < _count; i++)
             {
                 Pal.Invariant(0 <= i && i <= _count && arrayIndex == start.Value + i);
@@ -2265,7 +2265,7 @@ namespace System.Collections.Generic
                 }
 
                 Entry[]? entries = dictionary._entries;
-                Ghost<int> start = arrayIndex;
+                var start = Pal.Proof?.Snapshot(arrayIndex) ?? default;
                 for (int i = 0; i < count; i++)
                 {
                     Pal.Invariant(0 <= i && i <= count && arrayIndex == start.Value + i);
@@ -2487,7 +2487,7 @@ namespace System.Collections.Generic
                 }
 
                 Entry[]? entries = dictionary._entries;
-                Ghost<int> start = arrayIndex;
+                var start = Pal.Proof?.Snapshot(arrayIndex) ?? default;
                 for (int i = 0; i < count; i++)
                 {
                     Pal.Invariant(0 <= i && i <= count && arrayIndex == start.Value + i);

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 
 namespace PalLang;
 
@@ -91,66 +92,82 @@ public static class SpecTopDown
     // The ghost steps.
 
     /// <summary>Before the loop: the invariant at a non-null root.</summary>
+    [Conditional(Pal.Cond)]
     [RegionOp("Pulse.Lib.CSharp.TopDownHeap.start")]
     public static void Start<K, T>(IComparer<T> c, Seq<T> k0, T k, SpecHeap<K> h, K? root) where K : class => throw Ghost();
 
     /// <summary>The top of an iteration: <paramref name="cur"/> can be read.</summary>
+    [Conditional(Pal.Cond)]
     [RegionOp("Pulse.Lib.CSharp.TopDownHeap.at_cur")]
     public static void AtCur<K, T>(IComparer<T> c, Seq<T> k0, T k, SpecHeap<K> h, K? root, K? cur, K? par, K? gp, K? ggp, SpecInt order) where K : class => throw Ghost();
 
     /// <summary>After the comparison: found, or (without a split) the iteration is done.</summary>
+    [Conditional(Pal.Cond)]
     [RegionOp("Pulse.Lib.CSharp.TopDownHeap.look")]
     public static void Look<K, T>(IComparer<T> c, Seq<T> k0, T k, SpecHeap<K> h, K? root, K? cur, K? par, K? gp, K? ggp, SpecInt order0, SpecInt order) where K : class => throw Ghost();
 
     /// <summary>After <c>Split4Node</c>.</summary>
+    [Conditional(Pal.Cond)]
     [RegionOp("Pulse.Lib.CSharp.TopDownHeap.split")]
     public static void Split<K, T>(IComparer<T> c, Seq<T> k0, T k, SpecHeap<K> h, SpecHeap<K> h1, K? root, K? cur, K? par, K? gp, K? ggp, SpecInt order0, SpecInt order) where K : class => throw Ghost();
 
     /// <summary>After the loop's <c>InsertionBalance</c>.</summary>
+    [Conditional(Pal.Cond)]
     [RegionOp("Pulse.Lib.CSharp.TopDownHeap.after_balance")]
     public static void AfterBalance<K, T>(IComparer<T> c, Seq<T> k0, T k, SpecHeap<K> h, SpecHeap<K> h2, K? root, K? root2, K? cur, K? par, K? par2, K? gp, K? ggp, SpecInt order, SpecInt m0) where K : class => throw Ghost();
 
     /// <summary><c>InsertionBalance</c>'s start: the parent and grandparent can be read.</summary>
+    [Conditional(Pal.Cond)]
     [RegionOp("Pulse.Lib.CSharp.TopDownHeap.bal_start")]
     public static void BalStart<K, T>(SpecHeap<K> h, K? root, K? cur, K? par, K? gp, K? ggp) where K : class => throw Ghost();
 
     /// <summary><c>InsertionBalance</c>'s great-grandparent, when not null, can be re-linked.</summary>
+    [Conditional(Pal.Cond)]
     [RegionOp("Pulse.Lib.CSharp.TopDownHeap.bal_ggp")]
     public static void BalGgp<K, T>(SpecHeap<K> h, K? root, K? cur, K? par, K? gp, K? ggp) where K : class => throw Ghost();
 
     /// <summary>What <c>parentIsOnRight</c> and <c>currentIsOnRight</c> tell.</summary>
+    [Conditional(Pal.Cond)]
     [RegionOp("Pulse.Lib.CSharp.TopDownHeap.bal_rot")]
     public static void BalRot<K, T>(SpecHeap<K> h, K? root, K? cur, K? par, K? gp, K? ggp, bool w0, bool w1) where K : class => throw Ghost();
 
     /// <summary>After the rotation.</summary>
+    [Conditional(Pal.Cond)]
     [RegionOp("Pulse.Lib.CSharp.TopDownHeap.bal_mid")]
     public static void BalMid<K, T>(SpecHeap<K> h0, SpecHeap<K> h1, K? root, K? cur, K? par, K? gp, K? ggp, K? y, bool w0, bool w1) where K : class => throw Ghost();
 
     /// <summary>After <c>grandParent.ColorRed()</c>.</summary>
+    [Conditional(Pal.Cond)]
     [RegionOp("Pulse.Lib.CSharp.TopDownHeap.bal_red")]
     public static void BalRed<K, T>(SpecHeap<K> h0, SpecHeap<K> h1, SpecHeap<K> h2, K? root, K? cur, K? par, K? gp, K? ggp, K? y, bool w0, bool w1) where K : class => throw Ghost();
 
     /// <summary>The end of <c>InsertionBalance</c>.</summary>
+    [Conditional(Pal.Cond)]
     [RegionOp("Pulse.Lib.CSharp.TopDownHeap.bal_end")]
     public static void BalEnd<K, T>(SpecHeap<K> h0, SpecHeap<K> h1, SpecHeap<K> h2, SpecHeap<K> h3, SpecHeap<K> h4, K? root0, K? root1, K? cur, K? par0, K? par1, K? gp, K? ggp, K? y, bool w0, bool w1) where K : class => throw Ghost();
 
     /// <summary>The loop is done: the parent the new node hangs from.</summary>
+    [Conditional(Pal.Cond)]
     [RegionOp("Pulse.Lib.CSharp.TopDownHeap.at_end")]
     public static void AtEnd<K, T>(IComparer<T> c, Seq<T> k0, T k, SpecHeap<K> h, K? root, K? par, K? gp, K? ggp, SpecInt order) where K : class => throw Ghost();
 
     /// <summary>The new red node linked under the parent.</summary>
+    [Conditional(Pal.Cond)]
     [RegionOp("Pulse.Lib.CSharp.TopDownHeap.linked_leaf")]
     public static void LinkedLeaf<K, T>(IComparer<T> c, Seq<T> k0, T k, SpecHeap<K> h, SpecHeap<K> h2, K? root, K? x, K? par, K? gp, K? ggp, SpecInt order) where K : class => throw Ghost();
 
     /// <summary>After the final <c>InsertionBalance</c>.</summary>
+    [Conditional(Pal.Cond)]
     [RegionOp("Pulse.Lib.CSharp.TopDownHeap.after_insert_balance")]
     public static void AfterInsertBalance<K, T>(IComparer<T> c, Seq<T> k1, SpecHeap<K> h2, SpecHeap<K> h3, K? root, K? root3, K? x, K? par, K? par3, K? ggp) where K : class => throw Ghost();
 
     /// <summary><c>root.ColorBlack()</c> after an insertion.</summary>
+    [Conditional(Pal.Cond)]
     [RegionOp("Pulse.Lib.CSharp.TopDownHeap.finish_ok")]
     public static void FinishOk<K, T>(IComparer<T> c, Seq<T> k1, SpecHeap<K> h0, SpecHeap<K> h1, K? root) where K : class => throw Ghost();
 
     /// <summary><c>root.ColorBlack()</c> when the key was found.</summary>
+    [Conditional(Pal.Cond)]
     [RegionOp("Pulse.Lib.CSharp.TopDownHeap.finish")]
     public static void Finish<K, T>(IComparer<T> c, Seq<T> k0, SpecHeap<K> h0, SpecHeap<K> h1, K? root) where K : class => throw Ghost();
 }

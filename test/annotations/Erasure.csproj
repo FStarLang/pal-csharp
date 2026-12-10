@@ -12,6 +12,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="../collections_hashing/Search.cs" Link="Search.cs" />
     <ProjectReference Include="../../src/Pal.Annotations/Pal.Annotations.csproj" />
   </ItemGroup>
 
