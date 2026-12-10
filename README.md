@@ -127,8 +127,9 @@ There are two kinds of pin. [`tools/fstar-version.txt`](tools/fstar-version.txt)
 nightly binary release, which bundles Pulse. [`tools/fstar-source.txt`](tools/fstar-source.txt),
 when present, takes precedence: it pins F\* built from source at fixed commits, which is how
 the repository tracks an F\* pull request that has no release yet. The current pin is
-FStarLang/FStar#4798 (native Pulse exceptions, §19 of the translation document) merged with
-master. A source build needs an OCaml switch with F\*'s dependencies; `make tools` then
+FStarLang/FStar#4961: it verifies native Pulse exceptions (§19 of the translation
+document), but does not extract code that uses them. A source build needs an OCaml
+switch with F\*'s dependencies; `make tools` then
 clones, builds and installs it into `tools/fstar` in the binary-release layout, with the
 pinned Z3 (5.3.0).
 
