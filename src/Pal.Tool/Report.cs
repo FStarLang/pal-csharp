@@ -35,7 +35,7 @@ public static class Report
 
     private sealed record Module(string File, ImmutableArray<Origin> Lines, Origin? Fallback);
 
-    public static int Run(string output, bool quiet)
+    public static int Run(string output, bool quiet, TextReader? input = null, string? reportPath = null)
     {
         var mapPath = Path.Combine(output, "line_map.json");
         if (!File.Exists(mapPath))
@@ -48,7 +48,8 @@ public static class Report
         var found = ImmutableArray.CreateBuilder<VerificationDiagnostic>();
         var unmapped = 0;
 
-        for (var line = Console.In.ReadLine(); line is not null; line = Console.In.ReadLine())
+        input ??= Console.In;
+        for (var line = input.ReadLine(); line is not null; line = input.ReadLine())
         {
             // F* writes its summary lines ("Verified module: M", "All verification
             // conditions discharged successfully", "1 error was reported") as prose even
@@ -84,7 +85,7 @@ public static class Report
         }
 
         var text = VerificationDiagnostic.Write(found);
-        var path = Path.Combine(output, VerificationDiagnostic.FileName);
+        var path = reportPath ?? Path.Combine(output, VerificationDiagnostic.FileName);
         if (!File.Exists(path) || File.ReadAllText(path) != text) File.WriteAllText(path, text);
 
         foreach (var d in found) Console.Error.WriteLine(d.ToString());

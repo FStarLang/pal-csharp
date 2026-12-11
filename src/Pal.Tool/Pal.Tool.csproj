@@ -20,6 +20,9 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="Verification.mk" LogicalName="palcs.Verification.mk" />
+    <EmbeddedResource Include="../../tools/fstar-version.txt" LogicalName="palcs.fstar-version" />
+    <EmbeddedResource Include="../../tools/fstar-linux-x64.sha256" LogicalName="palcs.fstar-linux-x64.sha256" />
     <ProjectReference Include="../Pal.Compiler/Pal.Compiler.csproj" />
   </ItemGroup>
 

@@ -69,7 +69,11 @@ $(OUT)/.stamp: $(SOURCES) $(PALCS) $(PALCS_DEPS) $(wildcard *.fst)
 	@touch $@
 
 verify: translate
+ifdef VERIFY_COMMAND
+	$(VERIFY_COMMAND)
+else
 	@$(MAKE) --no-print-directory -f $(PAL_ROOT)/test/verify.mk PHASE=verify _verify
+endif
 
 GENERATED := $(sort $(wildcard $(OUT)/*.fst))
 CHECKED   := $(patsubst $(OUT)/%.fst,$(CACHE_DIR)/%.fst.checked,$(GENERATED))
