@@ -4,13 +4,13 @@ using PalLang;
 public static class FracArrayLoopMutates
 {
     [Requires("a.Length > 0")]
-    public static void Write(int[] a)
+    public static void SetLoopElement(int[] a)
     {
         a[0] = 1;
     }
 
     [Requires("a.Length > 0")]
-    public static void Loop([Frac("p")] int[] a)
+    public static void MutateFractionalArrayInLoop([Frac("p")] int[] a)
     {
         int i = 0;
         // MARKER
@@ -19,7 +19,7 @@ public static class FracArrayLoopMutates
             Pal.Invariant(0 <= i && i <= 1);
             Pal.Invariant(a.Length > 0);
             Pal.Decreases(1 - i);
-            Write(a);
+            SetLoopElement(a);
             i++;
         }
     }

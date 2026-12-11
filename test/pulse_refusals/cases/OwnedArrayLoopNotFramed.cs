@@ -6,7 +6,7 @@ public static class OwnedArrayLoopNotFramed
     public static int Length([Frac("p")] int[] a) => a.Length;
 
     [Ensures("Contents(a) == Old(Contents(a))")]
-    public static void Loop(int[] a)
+    public static void PreserveOwnedArrayAcrossLoop(int[] a)
     {
         int i = 0;
         while (i < 1)
