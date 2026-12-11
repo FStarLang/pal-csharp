@@ -34,6 +34,7 @@ A lemma exposes one step of the recursive definition:
 
 palcs checks this lemma's contract in Pulse; its empty C# body is not an
 assumption. ``Conditional("PAL")`` erases calls to it from ordinary builds.
+:doc:`ghost` explains lemmas and other ghost code in more detail.
 The implementation then uses the lemma at each iteration:
 
 .. literalinclude:: ../test/sum_array/SumArray.cs

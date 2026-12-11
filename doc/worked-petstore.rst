@@ -11,6 +11,63 @@ to its loops, transaction model, and running SQLite-backed application.
 This example uses hand-written F*/Pulse; it does not ask palcs to infer a
 database model from SQL.
 
+Architecture
+------------
+
+The application has five layers. Only the middle three take part in the
+proof.
+
+.. code-block:: text
+
+   Web/ (ASP.NET Core pages and JSON API)          unverified C#
+     |  calls ops.PlaceOrder(c), ops.AddToCart(...), ...
+   Verified/Ops.cs (business operations)            verified C#
+     |  calls Sql.Begin, Sql.Stock, Sql.SetStock, Sql.CommitOrder, ...
+   Verified/Db.cs (the C# face of the model)        specs: checked; SQL bodies: trusted
+     |  proof:   [Implements] / [SpecOp] / [PulseBody] name the F*/Pulse below
+     |  runtime: each binder runs one SQL statement through StoreBackend
+   PetStoreDb.fst   (Pulse: lock, transactions, ghost history, receipts)
+   PetStoreModel.fst (F*: database states, transitions, invariant, theorems)
+     .
+   SQLite (via Web/Data)                            trusted to behave like the model
+
+The two F* modules are the *model*. They describe the database as a
+mathematical value, and they describe concurrent access as a Pulse program
+over that value: a lock protects the current state, and a monotonic ghost
+reference records every state the store has passed through. The model is
+never executed. At run time, each binder in ``Db.cs`` runs SQL. In the proof,
+the same binder stands for the corresponding model function.
+
+The layers divide the work as follows.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 18 82
+
+   * - Status
+     - What
+   * - **Proved**
+     - Each operation in ``Ops.cs`` meets its contract, assuming the binder
+       contracts. Every legal transition preserves the store invariant, and so
+       does any sequence of them (``evolves``). The model functions in
+       ``PetStoreDb.fst`` meet the contracts ``Db.cs`` gives their binders. As
+       a corollary (``no_oversell``), no reachable state sells more units of a
+       product than were received.
+   * - **Modeled**
+     - The database contents (``PetStoreModel.db``), transactions and their
+       start states, the lock that serializes them, the history of committed
+       states, and receipts, which are evidence that a transition happened.
+   * - **Trusted**
+     - That each SQL statement does what its model function does; that SQLite's
+       ``BEGIN IMMEDIATE`` serializes transactions as the lock does; that the
+       runtime handles correspond to model values; initialization; and the
+       web layer. These are listed in full at the end of this chapter.
+
+The design also shows how to *extend* palcs. palcs has no built-in notion of
+a database, a lock, or history. The example defines them in ordinary F* and
+Pulse and exposes them to C# through a handful of attributes. The section
+:ref:`petstore-extending` explains the pattern.
+
 Find and check the sources
 ---------------------------
 
@@ -194,14 +251,82 @@ So the model buys the credit at the same point that it acquires the lock:
 
 .. literalinclude:: ../demo/petstore/Verified/PetStoreDb.fst
    :language: fstar
-   :start-at: divergent
-   :end-before: (* TRUSTED
+   :lines: 118-125
 
 The single trusted ``acquire`` that ``begin_tx`` calls has exactly this
 specification in the terminating effect. The transaction predicate
 ``open_tx`` carries the credit until ``commit_step`` or ``rollback`` spends it
 on ``L.release``. Since every operation that opens a transaction must end it,
 the credit is always available when the lock is released.
+
+.. _petstore-extending:
+
+Extending palcs with F* and Pulse libraries
+-------------------------------------------
+
+Everything the C# code knows about the store reaches it through ``Db.cs``.
+That file contains no proofs; it gives F* and Pulse definitions C# names and
+types, using the same few attributes for each kind of definition. The same
+pattern works for any library you write in F* or Pulse: a protocol, a
+resource, or a domain model.
+
+**Include the modules.** Assembly attributes add F* files to the translation,
+and ``[TranslateAnnotatedOnly]`` keeps the unannotated runtime code, such as
+``StoreBackend``, out of it:
+
+.. literalinclude:: ../demo/petstore/Verified/Db.cs
+   :language: csharp
+   :lines: 7-10
+
+**Name an F* type.** ``[SpecType]`` makes a C# class stand for an F* type,
+and ``[SpecOp]`` maps members to F* functions. ``DbState`` has no runtime
+instances; its members throw if called. C# contracts can still write
+``d.Stock(p)`` or ``DbState.SetStock(d, p, v)``:
+
+.. literalinclude:: ../demo/petstore/Verified/Db.cs
+   :language: csharp
+   :lines: 19-27
+
+The handles ``Store``, ``Tx``, and ``Receipt`` use the same attributes but
+are also real objects. A ``Tx`` carries a runtime transaction handle, while
+its ``Start`` state exists only in the proof.
+
+**Expose predicates and theorems.** A ``[Spec]`` with a ``[PulseBody]`` is a
+predicate defined in F*. A ``[Lemma]`` with a ``[PulseBody]`` applies an F*
+theorem (see :doc:`ghost`):
+
+.. literalinclude:: ../demo/petstore/Verified/Db.cs
+   :language: csharp
+   :lines: 52-56
+   :dedent: 4
+
+**Expose ownership.** An ``SlProp``-valued ``[SpecOp]`` names a Pulse
+predicate, so C# contracts can require and return it:
+
+.. literalinclude:: ../demo/petstore/Verified/Db.cs
+   :language: csharp
+   :start-at: [SpecOp("PetStoreDb.live")]
+   :end-at: public static SlProp Witnessed
+   :dedent: 4
+
+``Db.Live(s)`` is a client's share of the store, ``Db.Open`` is an open
+transaction and the state it currently sees, and ``Db.Witnessed`` is
+the receipt's evidence. C# code never looks inside them; it passes them
+between binders as their contracts require.
+
+**Bind runtime code to a verified model.** ``[Implements]``, shown in the
+previous section, connects a C# method to a Pulse function. palcs checks the
+C# contract against the Pulse function's specification and trusts the C#
+body to behave like the Pulse function at run time. Each such binder
+produces a ``PALCS0904`` warning, so the trusted surface is listed in every
+build.
+
+The repository's tests contain small versions of each step:
+``test/user_spec_type/SpecAssoc.cs`` declares an F* type and its operations,
+and ``test/implements_binder/ImplementsBinder.cs`` binds one C# method to one
+Pulse function. Begin with these when you write your own library. Keep the
+F* side in a ``.fst`` file, where it can be developed interactively, and
+keep the C# face thin.
 
 Run the application and audit it
 ---------------------------------

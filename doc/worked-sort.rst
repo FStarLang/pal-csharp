@@ -6,6 +6,15 @@ the output is sorted, and it contains exactly the input elements, including
 duplicates. The interesting step is not a comparison: it is describing the
 array while one element is temporarily held in a local variable.
 
+The chapter uses the ingredients introduced earlier: loop invariants over
+arrays (:doc:`arrays`), ``[Spec]`` predicates, and one ``[Lemma]`` whose proof
+is a call into an F* library (:doc:`ghost`). Read those first if they are new.
+It also uses two built-in specification functions over sequences:
+``IsPermutation(s1, s2)``, which holds when ``s2`` is a reordering of ``s1``
+(every value occurs equally often in both), and ``SetAt(s, i, v)``, which is
+``s`` with element ``i`` replaced by ``v``. ``SetAt`` writes nothing: it names
+a sequence that the proof wants to discuss.
+
 The complete source is
 :download:`InsertionSortSorted.cs <../test/insertion_sort_sorted/InsertionSortSorted.cs>`.
 From the repository root, after building the tools and support library:
@@ -95,19 +104,42 @@ when the hole is filled. The permutation clause is about
 Justify one shift
 ------------------
 
-The proof uses a general sequence lemma, not a sorting-specific translator
-rule:
+Each shift moves an element, and the solver cannot see on its own that a
+shift preserves the permutation of the virtual array. That fact is a small
+theorem about sequences, so the proof states it as a lemma (see
+:doc:`ghost` for lemmas in general):
 
 .. literalinclude:: ../test/insertion_sort_sorted/InsertionSortSorted.cs
    :language: csharp
    :lines: 45-51
    :dedent: 4
 
-Before the shift, fill position ``j + 1`` with ``key``. After the shift,
-fill position ``j`` instead. Those two virtual arrays differ by exchanging
-neighbouring elements, so they are permutations. ``[PulseBody]`` connects
-the erased C# lemma call to the checked support-library proof; it is not an
-admission of the permutation claim.
+Read the contract with ``s = Contents(a)``. Before the shift, the virtual
+array is ``s`` with ``x`` (the saved key) in the hole at ``j + 1``. The shift
+copies ``s[j]`` into ``j + 1``, and the hole moves to ``j``. The new virtual
+array is that sequence with ``x`` at ``j``. The two virtual arrays differ
+only by exchanging the neighbouring cells ``j`` and ``j + 1``, so they are
+permutations of each other.
+
+Nothing in the lemma mentions sorting: it holds for any sequence, index, and
+value. The proof is therefore not written here but in palcs's support
+library, ``pulse/Pulse.Lib.CSharp.Seq.fst``:
+
+.. literalinclude:: ../pulse/Pulse.Lib.CSharp.Seq.fst
+   :language: text
+   :start-at: let upd_shift_is_permutation
+   :end-at: Seq.lemma_swap_permutes (Seq.upd s (j + 1) x) j (j + 1)
+
+It first shows that the shifted sequence equals a swap of two cells, by
+extensionality (``upd_shift_is_swap``), and then applies the F* standard
+library's theorem that a swap is a permutation. The C# ``[PulseBody]`` passes
+the translated arguments to it, converting the 32-bit ``j`` to a
+mathematical integer with ``I32.v``. palcs checks that this call proves the
+C# contract, so the binding is a proof, not an assumption. The C# lemma is
+``[Conditional("PAL")]``, so its call disappears from ordinary builds.
+
+The loop calls the lemma just before the shift, while ``Contents(a)`` still
+denotes the array before the write:
 
 .. literalinclude:: ../test/insertion_sort_sorted/InsertionSortSorted.cs
    :language: csharp

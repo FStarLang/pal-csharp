@@ -31,6 +31,7 @@ values and proof helpers are not runtime APIs.
    contracts
    arrays
    objects
+   ghost
    workflow
    limitations
 
