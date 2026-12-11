@@ -63,6 +63,8 @@ a third of it.
 | `FracMutates` | A write needs full ownership, which `[Frac]` does not grant. |
 | `FracArrayLoopMutates` | A loop holding an array at a fraction cannot call a helper requiring full ownership. |
 | `OwnedArrayLoopNotFramed` | A fully owned array still needs an explicit contents frame across a loop that calls helpers. |
+| `WriteAfterShare` | A full-ownership call after sharing without gathering is refused at that call, not the preceding share. |
+| `WriteAfterSharedRead` | The same refusal after a discarded fractional read is located at the write, not the discarded read or a later statement. |
 | `BorrowNotReturned` | A span's borrow is given back before the parent is spoken about again. |
 
 `OwnedArrayLoopNotFramed` checks the boundary of read-only loop framing: a
