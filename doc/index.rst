@@ -34,8 +34,17 @@ values and proof helpers are not runtime APIs.
    workflow
    limitations
 
-The examples below are excerpts from the repository's regression suite, not
-pseudocode. The longer
+.. toctree::
+   :maxdepth: 2
+   :caption: Worked examples
+
+   worked-stack
+   worked-sort
+   worked-petstore
+
+The examples are drawn from the repository's regression suite and pet-store
+demo, not pseudocode. Each worked example links its complete sources and
+explains how to check them. The longer
 `annotation reference <https://github.com/FStarLang/pal-csharp/blob/main/doc/surface_syntax.md>`_,
 `translation specification <https://github.com/FStarLang/pal-csharp/blob/main/doc/translation.md>`_,
 and `internals <https://github.com/FStarLang/pal-csharp/blob/main/doc/internals.md>`_

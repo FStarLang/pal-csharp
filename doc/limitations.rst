@@ -50,6 +50,10 @@ The following are practical boundaries, not a complete list of diagnostics:
   partial, not full IEEE/CLR arithmetic verification. There is no general
   asynchronous or concurrent C# verification workflow.
 
+The :doc:`worked-petstore` case study models concurrent database transactions
+explicitly in Pulse and binds C# operations to that model. It does not remove
+the general concurrency limitation or verify the web framework and SQL engine.
+
 Some library-verification features work only in the annotated-only translation
 mode used by the samples. For example, collection enumerators, setters, and
 selected framework calls have dedicated translations; their presence in a

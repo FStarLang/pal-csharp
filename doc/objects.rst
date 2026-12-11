@@ -3,6 +3,8 @@ Objects and abstract state
 
 A class packages owned storage with a pure model chosen by its author.
 Contracts describe the model; implementations manipulate fields.
+For an end-to-end example with owned storage and verified clients, see
+:doc:`worked-stack`.
 
 A counter
 ---------

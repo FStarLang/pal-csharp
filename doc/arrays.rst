@@ -5,6 +5,7 @@ Arrays, loops, and borrowed windows
 ``Seq<T>`` and ``SpecInt`` are specification types, not runtime collections
 and integers. State the whole result sequence, or quantify over its elements,
 when a contract needs to say what changed and what stayed the same.
+For a complete nested-loop correctness proof, see :doc:`worked-sort`.
 
 Summing an array
 ----------------

@@ -195,7 +195,8 @@ F\* and so reports a regression in minutes rather than after a verification run.
 
 Start with the short, example-driven [palcs guide](doc/index.rst): installation,
 contracts, arrays and loops, objects, the verification workflow, and explicit
-limitations. It uses Sphinx and reStructuredText, like the F* book; see
+limitations, followed by worked stack, insertion-sort, and pet-store examples.
+It uses Sphinx and reStructuredText, like the F* book; see
 [`doc/README.md`](doc/README.md) to build the HTML or PDF.
 
 | Document | Covers |
