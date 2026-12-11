@@ -21,6 +21,15 @@ public readonly struct Ghost<T>
     public static implicit operator Ghost<T>(T value) => default;
 }
 
+/// <summary>Receiver for proof-only snapshots. Use <c>Pal.Proof?.Snapshot(expr) ?? default</c>.</summary>
+public sealed class ProofContext
+{
+    private ProofContext() { }
+
+    public Ghost<T> Snapshot<T>(T value) => throw new InvalidOperationException(
+        "Snapshot is a specification-only construct and has no runtime meaning.");
+}
+
 /// <summary>
 /// An unbounded specification integer, translated to F*'s <c>int</c>.
 /// Use it in specifications to reason without overflow obligations.

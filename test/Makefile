@@ -19,7 +19,7 @@ all: $(TESTS) lint
 .PHONY: lint
 lint: $(TESTS)
 	@python3 trust-boundary.py
-	@bash no-example-names.sh
+	@python3 no-example-names.py
 	@bash diagnostic-ids.sh
 	@bash provenance-lint.sh
 	@bash module-refs.sh

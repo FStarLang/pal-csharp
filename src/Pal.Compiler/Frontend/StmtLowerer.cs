@@ -584,6 +584,31 @@ public sealed class StmtLowerer(
     private int _temps;
     private string Fresh(string hint) => $"__pal_{hint}{_temps++}";
 
+    private IrStmt LowerGhostLocal(VariableDeclaratorSyntax v, ILocalSymbol symbol, IrType type, SyntaxNode scope)
+    {
+        var loc = Locations.From(v);
+        var init = v.Initializer?.Value;
+        if (symbol.RefKind == RefKind.None && init is not null &&
+            ExprLowerer.Unparenthesized(init) is BinaryExpressionSyntax coalesce &&
+            coalesce.IsKind(SyntaxKind.CoalesceExpression) &&
+            ExprLowerer.Unparenthesized(coalesce.Right).IsKind(SyntaxKind.DefaultLiteralExpression) &&
+            ExprLowerer.Unparenthesized(coalesce.Left) is ConditionalAccessExpressionSyntax
+                { Expression: var receiver, WhenNotNull: InvocationExpressionSyntax
+                    { Expression: MemberBindingExpressionSyntax, ArgumentList.Arguments: [var arg] } call } &&
+            SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(receiver).Symbol, known.ProofReceiver) &&
+            model.GetSymbolInfo(call).Symbol is IMethodSymbol method &&
+            SymbolEqualityComparer.Default.Equals(method.OriginalDefinition, known.Snapshot) &&
+            SymbolEqualityComparer.Default.Equals(method.ReturnType, symbol.Type) &&
+            model.GetConversion(arg.Expression).IsIdentity &&
+            NeverWritten(symbol, scope))
+            return new IrGhostStmt(loc, GhostKind.Let, _code.Lower(arg.Expression, erased: true), v.Identifier.ValueText) { Type = type };
+
+        diagnostics.Unsupported(loc, "This ghost local declaration",
+            "Use `var name = Pal.Proof?.Snapshot(expr) ?? default;` and do not reassign it. " +
+            "An ordinary initializer evaluates its argument at runtime.");
+        return new IrBlock(loc, []);
+    }
+
     private IrStmt LowerLocalDeclaration(LocalDeclarationStatementSyntax node, IrLoc loc)
     {
         var declared = node.Declaration;
@@ -596,6 +621,11 @@ public sealed class StmtLowerer(
             if (type is null)
             {
                 diagnostics.Unsupported(Locations.From(v), $"The local type `{declared.Type}`");
+                continue;
+            }
+            if (symbol is not null && known.IsGhost(symbol.Type))
+            {
+                statements.Add(LowerGhostLocal(v, symbol, type, node.Parent ?? node));
                 continue;
             }
             // R24.8. A `ref` local bound to an array element is that element: its index is
@@ -668,22 +698,6 @@ public sealed class StmtLowerer(
             {
                 _code.Alias(symbol, aliased.Code);
                 _spec.Alias(symbol, aliased.Spec);
-                continue;
-            }
-            // R24.12. A `Ghost<T>` local is a snapshot: a ghost name for a specification
-            // value (`Pal.Contents(a)`, a model), fixed at its declaration, that later ghost
-            // statements can mention.
-            if (known.IsGhost(symbol?.Type))
-            {
-                if (v.Initializer is null || !NeverWritten(symbol!, node.Parent ?? node))
-                {
-                    diagnostics.Unsupported(Locations.From(v),
-                        "A `Ghost<T>` local without an initialiser, or one that is assigned",
-                        "A ghost local names one specification value for its whole life.");
-                    continue;
-                }
-                statements.Add(new IrGhostStmt(Locations.From(v), GhostKind.Let,
-                    _code.Lower(v.Initializer.Value), v.Identifier.ValueText) { Type = type });
                 continue;
             }
             statements.Add(new IrLocalDecl(Locations.From(v), v.Identifier.ValueText, type,
@@ -1015,19 +1029,19 @@ public sealed class StmtLowerer(
             };
             // R33.26. A write through a reference (`book._entries[i]`, `ref book._entries[i]`)
             // reaches the heap, not the local that holds the reference.
-            while (target is ParenthesizedExpressionSyntax or MemberAccessExpressionSyntax or ElementAccessExpressionSyntax)
-                target = target switch
-                {
-                    ParenthesizedExpressionSyntax p => p.Expression,
-                    MemberAccessExpressionSyntax m when !ThroughReference(m.Expression) => m.Expression,
-                    ElementAccessExpressionSyntax e when !ThroughReference(e.Expression) => e.Expression,
-                    _ => null,
-                };
-            if (target is IdentifierNameSyntax id &&
-                SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(id).Symbol, local))
-                return false;
+            if (WritesLocal(target)) return false;
         }
         return true;
+
+        bool WritesLocal(ExpressionSyntax? target) => target switch
+        {
+            ParenthesizedExpressionSyntax p => WritesLocal(p.Expression),
+            TupleExpressionSyntax tuple => tuple.Arguments.Any(a => WritesLocal(a.Expression)),
+            MemberAccessExpressionSyntax m when !ThroughReference(m.Expression) => WritesLocal(m.Expression),
+            ElementAccessExpressionSyntax e when !ThroughReference(e.Expression) => WritesLocal(e.Expression),
+            IdentifierNameSyntax id => SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(id).Symbol, local),
+            _ => false,
+        };
     }
 
     private IrStmt LowerExpressionStatement(ExpressionStatementSyntax node, IrLoc loc)
@@ -1412,7 +1426,7 @@ public sealed class StmtLowerer(
 
     private IrStmt LowerCallStatement(InvocationExpressionSyntax node, IrLoc loc)
     {
-        if (!_code.ArgumentsInOrder(node.ArgumentList)) return new IrBlock(loc, []);
+        if (!_code.CheckArguments(node.ArgumentList)) return new IrBlock(loc, []);
         if (model.GetSymbolInfo(node).Symbol is not IMethodSymbol method)
             return UnsupportedStatement(node, loc);
 
@@ -1500,12 +1514,13 @@ public sealed class StmtLowerer(
         // R27.22. A `void` region operation is a library lemma, called as a ghost statement.
         // R27.40. So is a `void` spec operation.
         if ((known.RegionOpName(method) is not null || known.SpecOpName(method) is not null) && method.ReturnsVoid)
-            return new IrGhostStmt(loc, GhostKind.LemmaCall, _spec.Lower(node), null);
+            return new IrGhostStmt(loc, GhostKind.LemmaCall, _spec.Lower(node, erased: ExprLowerer.ErasedCall(method)), null);
 
         var kind = Declarations.KindOf(method, known);
         if (kind == CalleeKind.Lemma)
         {
-            var call = new IrCall(loc, Naming.Of(method), [.. args.Select(a => _spec.Lower(a.Expression))])
+            var erased = ExprLowerer.ErasedCall(method);
+            var call = new IrCall(loc, Naming.Of(method), [.. args.Select(a => _spec.Lower(a.Expression, erased))])
             {
                 Kind = CalleeKind.Lemma,
                 ParamTypes = Declarations.ParamTypes(method, known, receiver: false),
@@ -1619,6 +1634,11 @@ public sealed class StmtLowerer(
                 if (type is null)
                 {
                     diagnostics.Unsupported(Locations.From(v), $"The loop variable type `{decl.Type}`");
+                    continue;
+                }
+                if (symbol is not null && known.IsGhost(symbol.Type))
+                {
+                    init.Add(LowerGhostLocal(v, symbol, type, node));
                     continue;
                 }
                 init.Add(new IrLocalDecl(Locations.From(v), v.Identifier.ValueText, type,

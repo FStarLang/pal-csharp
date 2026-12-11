@@ -174,7 +174,12 @@ let r_fix_root (#r #t: Type0) (view: B.box r -> r -> (t & bool)) (left right: r 
     let (fs, s) = rdesc_elim c k n cur par gp mt pom found in
     cur_at view left right c k0 h root fs s cur;
     is2_strip s;
-    (match fs with [] -> () | f0 :: _ -> mem_plug f0.fbox fs s);
+    (match fs with
+     | [] -> ()
+     | f0 :: rest ->
+       par_at view left right h root f0 rest s;
+       assert (par == f0.fbox);
+       assert False);
     assert (fs == []);
     top_ltree left right h root;
     assert (cur == root);

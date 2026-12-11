@@ -386,8 +386,8 @@ public sealed class WalkSet<T>
             throw new System.ArgumentException();
         }
         count += index;
-        Ghost<SpecInt> i0 = (SpecInt)index;
-        Ghost<Seq<T>> a0 = Pal.Contents(array);
+        var i0 = Pal.Proof?.Snapshot((SpecInt)index) ?? default;
+        var a0 = Pal.Proof?.Snapshot(Pal.Contents(array)) ?? default;
         InOrderTreeWalk(node =>
         {
             Pal.Protocol<(T, bool), bool>(tr => SpecWalk.Copied(tr, a0.Value, Pal.Contents(array), i0.Value, count, index));
@@ -407,9 +407,9 @@ public sealed class WalkSet<T>
     internal void CopyAll(T[] array, int index)
     {
         int length = array.Length;
-        Ghost<SpecInt> i0 = (SpecInt)index;
-        Ghost<SpecInt> n0 = (SpecInt)this.SpecItems.Length;
-        Ghost<Seq<T>> a0 = Pal.Contents(array);
+        var i0 = Pal.Proof?.Snapshot((SpecInt)index) ?? default;
+        var n0 = Pal.Proof?.Snapshot((SpecInt)this.SpecItems.Length) ?? default;
+        var a0 = Pal.Proof?.Snapshot(Pal.Contents(array)) ?? default;
         InOrderTreeWalk(node =>
         {
             Pal.Protocol<(T, bool), bool>(tr => i0.Value + n0.Value <= a0.Value.Length && a0.Value.Length <= int.MaxValue &&
@@ -784,7 +784,7 @@ public sealed class WalkSet<T>
                 return false;
             }
 
-            Ghost<Seq<T>> p0 = SpecWalk.Pending<WNode, T>(_reverse, Pal.Heap<WNode>(), _stack.Items);
+            var p0 = Pal.Proof?.Snapshot(SpecWalk.Pending<WNode, T>(_reverse, Pal.Heap<WNode>(), _stack.Items)) ?? default;
             Pal.Assert(SpecWalk.Pending<WNode, T>(_reverse, Pal.Heap<WNode>(), _stack.Items) == Pal.Slice(p0.Value, 0, p0.Value.Length));
             SpecWalk.PopAt<WNode, T>(_reverse, Pal.Heap<WNode>(), _stack.Items, p0.Value, 0);
             _current = _stack.Pop();

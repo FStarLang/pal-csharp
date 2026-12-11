@@ -26,7 +26,10 @@ namespace PalLang;
 /// </remarks>
 public static class Pal
 {
-    private const string Cond = "PAL";
+    internal const string Cond = "PAL";
+
+    /// <summary>A constant null receiver: C# skips the arguments of a conditional snapshot call.</summary>
+    public const ProofContext? Proof = null;
 
     private static Exception Ghost([System.Runtime.CompilerServices.CallerMemberName] string member = "")
         => new InvalidOperationException(

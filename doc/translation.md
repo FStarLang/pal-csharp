@@ -81,7 +81,9 @@ slot does translate, and verifies: the wrapper is checked against the slot's typ
 which is the whole point. Where the two analyses differ, the verifier is what settles it.
 
 **Rule 4 — No example is nameable from inside the compiler.** `Pal.Compiler` contains no
-identifier drawn from the test suite. Enforced by `test/no-example-names.sh`.
+example-specific identifier drawn from the test suite. `test/no-example-names.py`
+checks directory names, distinctive bare method names, and qualified method names.
+A shared word like `Count` is not by itself a reference to a particular test.
 
 Two mechanical detectors back these up — **variant tests** and the **provenance lint** —
 stated in §7.2.
@@ -92,11 +94,8 @@ stated in §7.2.
 
 The rules below depend on the following, each **verified against the pinned toolchain**
 (`tools/fstar`) rather than assumed. The facts were first established on nightly-2026-07-30
-and re-checked on each upgrade since; the current pin is F\* built from source
-(`tools/fstar-source.txt`): FStarLang/FStar#4798, which adds native Pulse exceptions, merged
-with the master of nightly-2026-10-31, with Z3 5.3.0. That build's installed
-`pulse/lib/fstar.include` omits the PR's `effects` directory (`Pulse.Lib.Effects.*`), and
-`tools/install-fstar.sh` adds it back.
+and re-checked on each upgrade since. The nightly binary pinned in
+`tools/fstar-version.txt` includes native Pulse exception checking (see §19).
 
 | # | Fact | Evidence |
 |---|---|---|
@@ -129,7 +128,7 @@ with the master of nightly-2026-10-31, with Z3 5.3.0. That build's installed
 | F27 | **Two** views of one object may be in scope at once; **three** may not. Matching an slprop against the context is a search for a *unique* candidate, so after a second `share` there are three resources with the same head and the same name and the next call is refused. Two is what read-only aliasing needs, and more is reached by nesting share/use/gather. The permission itself splits without bound — it is simultaneity that is limited. | `test/pulse_facts/ObjectFacts.fst:frac_two_views` (verified), `frac_three_views` (`expect_failure`), `frac_split_thrice` (verified). Relied on by R3.10e. |
 | F28 | **A vtable cannot be a `Box` payload.** `slprop : Type u#4`, so a record with an invariant field lives far above `Type0` — and `Box` needs a `Type0`. So an object reference cannot simply be a box of its vtable, which is what forces F29's `dyn`. (F28b: the restriction is `Box`'s, not Pulse's — a *plain* record is unaffected.) | `test/pulse_facts/InheritanceFacts.fst:49-82`, verified. Relied on by R9.8. |
 | F29 | **`FStar.Dyn.dyn : Type0`, and `mkdyn` is universe-polymorphic.** Lowering a vtable-carrying object into `dyn` puts it back in `Type0`, so a reference into a hierarchy is boxable, arrayable and legal as a field. `mkdyn` is *not* injective (it cannot be, on pain of Cantor), which is the source of every remaining difficulty. | `test/pulse_facts/InheritanceFacts.fst:84-96`, verified. Relied on by R9.8, R9.11. |
-| F30 | **`FStar.Dyn.undyn` cannot be called from Pulse.** It is in `Dv`, and `Dv` results cannot be equated in specifications, so recovering the object needs an axiom (`recover`) rather than a definition. It must be stated in `stt`, not `stt_div`: `stt_div a emp post` is inhabited for *every* `post` (F30b, verified by a hang), so an `stt_div` axiom would be free and worthless. (F30c: `stt` itself is a `Type0`.) | `test/pulse_facts/InheritanceFacts.fst:113-201`, verified. Relied on by R9.9, §8.4's one assumption. |
+| F30 | **`FStar.Dyn.undyn` cannot be called from Pulse.** It is in `Dv`, and `Dv` results cannot be equated in specifications, so recovering the object needs an axiom (`recover`) rather than a definition. It must be stated in `stt`, not `stt_div`: `stt_div a emp post` is inhabited for *every* `post` (F30b, verified by a hang), so an `stt_div` axiom would be free and worthless. (F30c: `stt` lives in universe `max 4 u`, where `u` is the result type's universe.) | `test/pulse_facts/InheritanceFacts.fst`, verified. Relied on by R9.9, §8.4's one assumption. |
 | F31 | **A stored Pulse computation must be let-bound before it is applied.** `ob.pkg.area x` does not run; `let f = ob.pkg.area in f x` does. Pulse runs an `stt`-valued term only as the head of an application. | `test/pulse_facts/InheritanceFacts.fst:203-256`. Held up to nightly-2026-08-05; since nightly-2026-10-31 Pulse also runs `ob.pkg.area x` directly, and both forms verify. The emitter keeps the let-binding, which is valid on both. Relied on by R9.12. |
 | F32 | **The model may not be fixed per hierarchy.** A vtable fixes one model type, but a subclass needs its own; the base invariant existentially quantifies the subclass model and relates it by a pure forgetting function. This is R3.9's abstraction function one level up. | `test/pulse_facts/InheritanceFacts.fst:257-316`, verified. Relied on by R9.5, R9.6. |
 | F33 | **A pack site must eta-expand every vtable slot.** F21 gives every class invariant a meta-argument-defaulted permission binder, which does not match a vtable field type until the slot is eta-expanded. | `test/pulse_facts/InheritanceFacts.fst:317-340`, verified. Relied on by R9.13. |
@@ -185,7 +184,7 @@ with the master of nightly-2026-10-31, with Z3 5.3.0. That build's installed
 | F83 | **A pure lemma must be called before the resource step it supports, not after.** `splice_same v i j; restore_range w;` verifies; the reverse order does not — the resource match happens first and has already failed by the time the lemma runs. Erased arguments must be passed `(reveal v)` explicitly. | `test/pulse_facts/SliceFacts.fst:s9_read_only_trip`. |
 | F84 | **A `prop`-valued definition's body reaches Z3 as native quantifiers (FStarLang/FStar#4519, since nightly-2026-10-31), so its `forall` needs a pattern.** Without one Z3 chooses its own trigger: a `[Spec]` `Sorted` over a sequence was instantiated ~20k times per query, and inside the loop that sorts the sequence even the decreases check `j - 1 + 1 << j + 1` timed out. Adding "the natural patterns" — the element reads — fixed it at the default rlimit, as it did F*'s own ulib. Hence R6.7b. | `test/insertion_sort_sorted`, verified at the default rlimit with R6.7b and not without it. |
 | F85 | **A record literal in a Pulse statement or tail position must be parenthesised (since nightly-2026-10-31).** `{ M.f = …; … }` there is read as a block and fails with "Module name M … not in scope"; as a `let` right-hand side, or as `({ … })` anywhere, it is a record. The emitter parenthesises every record literal and functional update. | `test/pulse_facts/StructFacts.fst`, `test/point_struct`. |
-| F86 | **A Pulse `try` is not framed, and its `ensures` defaults to `emp` (FStarLang/FStar#4798).** Whatever the context holds when the `try` starts and is not named in its `ensures` is lost after it, and whatever is not named in its `raises` is lost to the handler. So both clauses must own every resource live across the `try`, exactly as a loop invariant must (R5.8b). A `let mut` cell is reclaimed when an exception passes its scope, so a `raise` inside a block need not mention the block's own cells. | `test/pulse_facts/ExceptionFacts.fst`: P2 raises from a loop holding a cell, P3 owns a cell across a `try`, and P4, which names nothing, is `expect_failure`. |
+| F86 | **A Pulse `try` is not framed, and its `ensures` defaults to `emp`.** Whatever the context holds when the `try` starts and is not named in its `ensures` is lost after it, and whatever is not named in its `raises` is lost to the handler. So both clauses must own every resource live across the `try`, exactly as a loop invariant must (R5.8b). A `let mut` cell is reclaimed when an exception passes its scope, so a `raise` inside a block need not mention the block's own cells. | `test/pulse_facts/ExceptionFacts.fst`: P2 raises from a loop holding a cell, P3 owns a cell across a `try`, and P4, which names nothing, is `expect_failure`. |
 | F87 | **A `fn` with no `raises` clause must prove it raises nothing.** The default is `raises (fun _ -> pure False)`, so a handler's closing `raise ex` for the classes it does not handle is a proof obligation, discharged by the `try`'s `raises` saying the exception is one of those it handles. `raise e` has every type, so it may be a statement, a branch's value or a tail. A handler is entered with what the `raises` says and nothing else: the facts a callee's `raises` stated about the exception are gone, apart from those the `try`'s `raises` restates. | `test/pulse_facts/ExceptionFacts.fst` P3; `test/throw_catch/Throwing.cs:Classify`, which declares no `[Throws]`. |
 | F88 | **A raise with no expected type is `unit`.** In a branch of an `if` whose type comes only from a `let x : T =` annotation, `raise e` is typed `unit` with postcondition `pure False`; `raise e; let _ = elim_pure_explicit False; false_elim #(T) ()` is a `T`. | `test/record_cases/Shapes.cs:Next`, `ColorOf` (R21.7). |
 | F89 | **The join of an `if` whose branches differ in shape can lose the facts of one.** `if c { stmts; t } else { false }` kept nothing from the then-branch; let-binding the bare `false` in its branch restores the join. | `test/record_cases`, and dmn-feel's `RangeEqual` (R21.4). |
@@ -290,7 +289,7 @@ no provenance was invented by the translator, and anything the translator invent
 justified as a numbered rule in this document rather than as a response to one example.
 An emitter that *forgets* to record a construct therefore fails exactly as loudly as one
 that invents it. The lint runs in `make -C test` and in CI, alongside
-`test/no-example-names.sh`; together they are §7.2's two mechanical detectors.
+`test/no-example-names.py`; together they are §7.2's two mechanical detectors.
 
 **R2.3 (reading the verifier's answer back).** R2.2 answers "what does this construct come
 from". The other direction — "what is this *line* about" — is what turns an F* error into
@@ -1030,7 +1029,9 @@ contents existential.
 
 **R4.5 (ghost parameters).** A parameter of type `Ghost<G>` (necessarily optional, so C#
 callers may omit it) emits an erased implicit `(#g: erased ⟦G⟧)` and is erased from the
-runtime signature. Equivalently `[GhostArg("G g")]`.
+runtime signature. Equivalently `[GhostArg("G g")]`. Omit this argument on executable
+calls (PALCS0716): passing an expression explicitly would evaluate it in C#.
+`[Conditional("PAL")]` lemma calls can take explicit witnesses because C# erases the entire call.
 
 *Known limitation, shared with PAL.* An implicit binder is resolved by unification at the
 call site, so a ghost argument that appears only in the **pure** part of a contract is not
@@ -2345,8 +2346,8 @@ verification test cannot.
   `BorrowNotReturned` — are in the suite. That is the argument for building it: a suite of
   programs that must fail is the only place a wrong *location* is visible, since every
   passing proof reports nothing at all.
-* **Six lints** run in the same `make`: `no-example-names.sh` forbids any acceptance
-  directory or method name from appearing in `Pal.Compiler`; `provenance-lint.sh` (R2.2)
+* **Six lints** run in the same `make`: `no-example-names.py` checks that `Pal.Compiler`
+  does not name acceptance examples (rule 4); `provenance-lint.sh` (R2.2)
   requires every top-level construct in every generated module to trace to a C# span;
   `diagnostic-ids.sh` keeps the analyzer's declared ids in step with the passes that raise
   them; `fst-configs.sh` and `cs-projects.sh` keep the editor's view of the tree in step
@@ -4802,10 +4803,11 @@ had to spell its segment out by hand for want of it.
 **R14.1b — `Ghost<T>.Value` is transparent.** `Ghost<T>` erases to `T` in a type (R14.1) and
 a spec string is bound against parameters that are *already* unwrapped, so a spec string
 never writes `.Value` at all. But a specification written in **statement position** —
-`Pal.Invariant(…)`, `Pal.Decreases(…)`, a `[Lemma]` argument — is an ordinary C# expression,
+`Pal.Invariant(…)`, `Pal.Decreases(…)`, a `[Conditional("PAL")]` lemma argument — is an ordinary C# expression,
 where `Ghost<T>` is a real type and C# demands the projection. Nothing about the *meaning*
 changes when it is written, so nothing in the translation does either: `g.Value` lowers to
-whatever `g` lowers to.
+whatever `g` lowers to. This transparency holds only in proof expressions, including a
+snapshot payload (R24.12). An executable read is refused (PALCS0717): the C# getter throws.
 
 ### 14.2 Type parameters are binders
 
@@ -5606,8 +5608,9 @@ accepted.
 ## 19. Exceptions
 
 C#'s `throw` and `try`/`catch` are translated to the native exceptions of Pulse
-(FStarLang/FStar#4798): `raise`, `try … catch`, and a `raises` clause on a `fn` that says
-what holds when it raises. The translation is three rules about values and two about
+(FStarLang/FStar#4961): `raise`, `try … catch`, and a `raises` clause on a `fn` that says
+what holds when it raises. The pinned checker verifies these programs but refuses to
+extract native exceptions. The translation is three rules about values and two about
 control.
 
 ### R19.1 An exception class is an F* `exception` and a discriminator
@@ -6567,10 +6570,12 @@ defaults for the type parameters that `Entry` mentions (R22.22).
 
 ### R24.12 Ghost locals
 
-A local of type `Ghost<T>` that is initialised and never assigned is a ghost `let`. It names
-a specification value fixed at its declaration (`Ghost<Seq<int>> before = Pal.Contents(a);`)
-that later ghost statements can mention, and it has no run-time existence. A snapshot of
-a machine integer (`Ghost<int> length0 = entries.Length;`) is its mathematical value, an
+A local of type `Ghost<T>` declared as `var before = Pal.Proof?.Snapshot(Pal.Contents(a)) ?? default;`
+is a ghost `let`. PAL recognizes the `Proof` receiver and `Snapshot` method by symbol.
+It binds the argument at this point, not at a later read of `before.Value`. In stock
+C#, the receiver is constant null, so the argument is not evaluated. Other ghost-local
+initializers and subsequent writes are rejected. A snapshot of
+a machine integer (`var length0 = Pal.Proof?.Snapshot(entries.Length) ?? default;`) is its mathematical value, an
 F* `int`, as every machine integer in a specification is. A loop that writes a field may
 not name that field in its measure (F3), so a snapshot is how such a loop is measured:
 `Pal.Invariant(entries.Length == length0.Value); Pal.Decreases(length0.Value - n);`.
@@ -7467,7 +7472,7 @@ with `==`. `Pal.Heap<K>()` is the heap the enclosing method holds:
 * in `ensures`, the heap on exit;
 * in a ghost statement or a loop invariant, the heap at that point.
 
-`Ghost<SpecHeap<K>> h1 = Pal.Heap<K>();` snapshots an intermediate heap, so that a ghost step
+`var h1 = Pal.Proof?.Snapshot(Pal.Heap<K>()) ?? default;` snapshots an intermediate heap, so that a ghost step
 can relate two heaps of the same body. In a method of a region's owner, `Pal.Heap<K>()` is
 the owner's heap (R27.13).
 

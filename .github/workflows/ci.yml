@@ -37,6 +37,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Compiler must not name any example
+        run: python3 test/no-example-names.py
+
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
@@ -118,7 +121,7 @@ jobs:
         run: make build
 
       - name: Build the Pulse support library
-        run: make lib
+        run: make -j"$(nproc)" lib
 
       # The whole gate: both acceptance trees (`test/` and `examples/`), each of which
       # compiles its C# with the stock compiler and verifies the Pulse that `palcs`
@@ -128,21 +131,6 @@ jobs:
       # sequentially.
       - name: Test
         run: opam exec -- make -j"$(nproc)" test
-
-      # `make test` has already run these; naming the two anti-contortion detectors
-      # (doc/translation.md §7.2) separately is for the CI summary, where "the compiler
-      # mentions a test by name" and "a proof failed" should not look alike.
-      - name: Compiler must not name any example
-        run: ./test/no-example-names.sh
-
-      - name: Every generated construct must trace to C#
-        run: bash test/provenance-lint.sh
-
-      # The third detector (R18.2). Named separately for the same reason: a reference to
-      # a module that was never generated is a translator bug, not a failed proof, and it
-      # is the one failure mode that can otherwise reach CI reporting `0 error(s)`.
-      - name: Every emitted module reference must resolve
-        run: bash test/module-refs.sh
 
   # `make test` already runs this, as the seventh lint. It is repeated here as its own job
   # because it needs no F* at all: an analyzer regression is reported in about three

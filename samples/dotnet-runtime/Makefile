@@ -3,7 +3,8 @@
 # One harness per collection under pal/; see README.md.
 HARNESSES := $(sort $(patsubst %/Makefile,%,$(wildcard pal/*/Makefile)))
 
-all: $(HARNESSES)
+# Start the longest dependency chain before the shorter collection proofs.
+all: $(filter pal/SortedSet,$(HARNESSES)) $(filter-out pal/SortedSet,$(HARNESSES))
 
 .PHONY: $(HARNESSES)
 $(HARNESSES):

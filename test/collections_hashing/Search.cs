@@ -48,8 +48,9 @@ public static class Search
     [Ensures("Contents(a) == Pal.SetAt(Old(Contents(a)), 0, v)")]
     public static void SetFirst(int[] a, int v)
     {
-        Ghost<Seq<int>> before = Pal.Contents(a);
+        var before = Pal.Proof?.Snapshot(Pal.Contents(a)) ?? default;
+        var expected = Pal.Proof?.Snapshot(Pal.SetAt(before.Value, 0, v)) ?? default;
         a[0] = v;
-        Pal.Assert(Pal.Contents(a) == Pal.SetAt(before.Value, 0, v));
+        Pal.Assert(Pal.Contents(a) == expected.Value);
     }
 }

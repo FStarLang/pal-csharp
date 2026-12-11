@@ -55,7 +55,13 @@ done
 cp Pulse_Lib_CSharp_Assumptions.ml driver.ml "$work/"
 (
   cd "$work"
-  "$root/tools/fstar/bin/fstar.exe" --ocamlopt -I . \
+  # Nightly .cmis are tied to the exact OCaml build used to package F*.
+  # Compile the runtime modules this fixture uses from the same package's sources.
+  runtime="$("$root/tools/fstar/bin/fstar.exe" --locate_lib)/lib/app"
+  cp "$runtime"/{Prims,FStar_UInt8,FStar_SizeT}.ml \
+    "$runtime"/ints/{FStar_Int32,FStar_UInt16,FStar_UInt32,FStar_UInt64}.ml .
+  ocamlfind ocamlopt -package zarith,stdint,ppx_deriving.show,ppx_deriving_yojson -linkpkg \
+    Prims.ml FStar_Int32.ml FStar_UInt8.ml FStar_UInt16.ml FStar_UInt32.ml FStar_UInt64.ml FStar_SizeT.ml \
     Pulse_Lib_CSharp_Assumptions.ml Xor.ml And.ml Or.ml EagerAnd.ml ShortAnd.ml \
     Narrow.ml Widen.ml Named.ml DebugErasure.ml ArrayOps.ml MakeAndSum.ml GrowTile.ml \
     GrowAndMeasureSide.ml driver.ml -o translated.exe

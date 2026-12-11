@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 
 namespace PalLang;
 
@@ -152,6 +153,7 @@ public static class SpecSearchTree
     /// subtree and re-linking <paramref name="red"/> since <paramref name="h0"/>, stays so when
     /// its right child is then set to the root of a tree new since <paramref name="h3"/>.
     /// </summary>
+    [Conditional(Pal.Cond)]
     [RegionOp("Pulse.Lib.CSharp.SortedBuild.link_right")]
     public static void LinkRight<K, T>(SpecHeap<K> h0, SpecHeap<K> h3, K? red, K? root) where K : class => throw Ghost();
 
@@ -159,6 +161,7 @@ public static class SpecSearchTree
     /// R27.32. A lemma: one step of <see cref="Build{T}"/> on a slice of at least four items, split at <paramref name="mid"/> with parity <paramref name="even"/>.
     /// It names a region class <typeparamref name="K"/> only to be a <c>[RegionOp]</c> lemma.
     /// </summary>
+    [Conditional(Pal.Cond)]
     [RegionOp("Pulse.Lib.CSharp.SortedBuild.build_split")]
     public static void BuildSplit<K, T>(Seq<T> items, SpecInt lo, SpecInt hi, SpecInt mid, bool even, SpecTree<(T, bool)> red) where K : class => throw Ghost();
 }
