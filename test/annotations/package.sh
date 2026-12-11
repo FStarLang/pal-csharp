@@ -54,6 +54,9 @@ with ZipFile(sys.argv[1]) as package:
 PY
 
 cp "$TEST_DIR/Annotated.cs" "$TEST_DIR/Program.cs" "$CONSUMER/"
+# Preserve the relative path of the snapshot fixture linked by Erasure.csproj.
+mkdir -p "$WORK_DIR/collections_hashing"
+cp "$TEST_DIR/../collections_hashing/Search.cs" "$WORK_DIR/collections_hashing/"
 PROJECT_REFERENCE='<ProjectReference Include="../../src/Pal.Annotations/Pal.Annotations.csproj" />'
 PACKAGE_REFERENCE="<PackageReference Include=\"$PACKAGE_ID\" Version=\"$PACKAGE_VERSION\" />"
 sed "s|$PROJECT_REFERENCE|$PACKAGE_REFERENCE|" \
