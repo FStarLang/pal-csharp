@@ -65,6 +65,7 @@ let open_tx ([@@@mkey] s:store) ([@@@mkey] t:tx) (cur:db) : slprop =
   pts_to s.db_ref cur **
   MR.pts_to s.hist #1.0R t.start **
   L.lock_acquired s.lock **
+  later_credit 1 **
   pure (inv t.start /\ bounded cur /\ cur.nprod == t.start.nprod)
 
 (* Evidence that a receipt's two states were, in that order, states of the
@@ -111,14 +112,28 @@ fn create (d:db)
    Transactions.
    ------------------------------------------------------------------------- *)
 
-(* TRUSTED (liveness): acquiring the store's lock returns. Pulse's `L.acquire`
-   is `divergent`, since a lock may be held forever; this is the assumption that
-   no transaction keeps it, which holds because every operation that opens a
-   transaction ends it (each is a terminating `fn` that ends in a commit or a
-   rollback). It is the one assumption of this model; everything below is
+(* Acquire the lock together with the later credit that `L.release` will
+   need. Buying a credit consumes semantic budget, so it is only available to
+   a possibly divergent computation, as is `L.acquire` itself. *)
+divergent
+fn acquire_with_credit (#v:slprop) (#p:perm) (l:L.lock)
+  preserves L.lock_alive l #p v
+  ensures v ** L.lock_acquired l ** later_credit 1
+{
+  later_credit_buy 1;
+  L.acquire l;
+}
+
+(* TRUSTED (liveness): `acquire_with_credit` returns. It is `divergent`, since
+   a lock may be held forever; this is the assumption that no transaction keeps
+   it, which holds because every operation that opens a transaction ends it
+   (each is a terminating `fn` that ends in a commit or a rollback). This is
+   `acquire_with_credit` with the same specification, in the terminating
+   effect. It is the one assumption of this model; everything below is
    verified. *)
 assume val acquire (#v:slprop) (#p:perm) (l:L.lock)
-  : stt unit (L.lock_alive l #p v) (fun _ -> L.lock_alive l #p v ** v ** L.lock_acquired l)
+  : stt unit (L.lock_alive l #p v)
+             (fun _ -> L.lock_alive l #p v ** v ** L.lock_acquired l ** later_credit 1)
 
 (* Blocks until no other transaction is open. *)
 fn begin_tx (s:store)

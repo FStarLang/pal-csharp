@@ -100,7 +100,7 @@ Pulse out — and the whole M1 acceptance suite passes.
 ```bash
 make tools        # install the pinned F*/Pulse toolchain into tools/fstar
 make              # build the translator
-make test         # the regression gate: every test and every example, then the lints
+make test         # the regression gate: every test, example, sample and demo, then the lints
 ```
 
 `make test` is the gate. It covers two trees. `test/` holds programs written to exercise a
@@ -115,6 +115,10 @@ upstream paths beside their licence. [`samples/dotnet-runtime`](samples/dotnet-r
 `List<T>`, `Stack<T>`, `Queue<T>`, `PriorityQueue`, `SortedList` and `HashSet<T>` from
 dotnet/runtime, annotated directly. `make test` gates them too; `make -C samples` runs
 them alone.
+
+`demo/` holds applications. [`demo/petstore`](demo/petstore) is verified and then run end
+to end against SQLite under a concurrent stress test; `make test` gates it, and `make demo`
+runs it alone.
 
 To translate and verify one program:
 
