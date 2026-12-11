@@ -193,6 +193,11 @@ F\* and so reports a regression in minutes rather than after a verification run.
 
 ## Documentation
 
+Start with the short, example-driven [palcs guide](doc/index.rst): installation,
+contracts, arrays and loops, objects, the verification workflow, and explicit
+limitations. It uses Sphinx and reStructuredText, like the F* book; see
+[`doc/README.md`](doc/README.md) to build the HTML or PDF.
+
 | Document | Covers |
 |----------|--------|
 | [`doc/surface_syntax.md`](doc/surface_syntax.md) | What you write: contracts, loops, ownership, `[Spec]`, `[Lemma]`, `Ghost<T>`, raw Pulse — start here |
