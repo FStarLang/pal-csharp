@@ -11,17 +11,6 @@ to its loops, transaction model, and running SQLite-backed application.
 This example uses hand-written F*/Pulse; it does not ask palcs to infer a
 database model from SQL.
 
-.. warning::
-
-   **The pet-store proof currently needs an update for the pinned toolchain.**
-   With F* ``nightly-2026-12-10``, the verification command below fails in
-   ``PetStoreDb.commit_step`` with ``Cannot prove: later_credit 1`` at lock
-   release. The stack and insertion-sort walkthroughs check with that pin;
-   this chapter explains the pet store's intended proof structure and
-   integration boundary, not a currently passing end-to-end proof.
-   The pure ``PetStoreModel`` module checks, and the web application and
-   runtime audit can be run independently.
-
 Find and check the sources
 ---------------------------
 
@@ -59,10 +48,12 @@ build in :doc:`getting-started`:
 
    make -C demo/petstore/Verified -j8
 
-The command compiles the C# and attempts to check both the generated code and
-the included model modules. It currently stops at the lock-release proof
-described above. The ``PALCS0904`` warnings for the ``[Implements]`` database
-bindings are separate: they mark a trust boundary, not that proof failure.
+The command compiles the C# and checks both the generated code and the
+included model modules. It reports one ``PALCS0904`` warning per
+``[Implements]`` database binding: each marks a trust boundary, described
+below, not a proof failure. From the repository root, ``make demo`` runs this
+proof and then the end-to-end smoke test described later; ``make test``, and
+therefore CI, includes it.
 
 Decide what checkout means
 ---------------------------
@@ -195,19 +186,22 @@ transaction state. ``[Implements]`` makes the translated binding call the
 against that function. The backend's SQL implementation is **not** translated:
 agreement between the SQL update and the model update is trusted.
 
-The current failure illustrates a different resource boundary.
-``Pulse.Lib.SpinLock.release`` in the pinned distribution requires a
-``later_credit 1`` in addition to the lock's invariant and acquired token.
-The demo's commit and rollback code does not supply that credit. This is
-not an SMT timeout or evidence that the conservation equation is false.
-It is a missing resource in the transaction proof.
+Locks also need a resource that is not about data at all.
+``Pulse.Lib.SpinLock.release`` requires a ``later_credit 1`` in addition to
+the lock's invariant and acquired token. Credits can only be bought with
+``later_credit_buy``, which, like ``L.acquire`` itself, is possibly divergent.
+So the model buys the credit at the same point that it acquires the lock:
 
-Simply adding ``later_credit_buy 1`` is not a terminating proof repair:
-that operation has a potentially divergent effect, whereas these model
-functions are terminating. A repair needs to account for credits and effects
-at the transaction boundary. Admitting the goal, silently using a different
-toolchain, or adding another trusted axiom would not validate this example
-under its current contracts.
+.. literalinclude:: ../demo/petstore/Verified/PetStoreDb.fst
+   :language: fstar
+   :start-at: divergent
+   :end-before: (* TRUSTED
+
+The single trusted ``acquire`` that ``begin_tx`` calls has exactly this
+specification in the terminating effect. The transaction predicate
+``open_tx`` carries the credit until ``commit_step`` or ``rollback`` spends it
+on ``L.release``. Since every operation that opens a transaction must end it,
+the credit is always available when the lock is released.
 
 Run the application and audit it
 ---------------------------------
@@ -235,20 +229,23 @@ order ids, and the audit. These are useful runtime checks of the integration;
 they are not an exhaustive proof of all interleavings. Stop the app with
 ``Ctrl-C`` when finished.
 
+``demo/petstore/scripts/smoke.sh`` does all of this unattended: it builds the
+app, starts it on a fresh database and a free local port, runs the stress
+test, and stops the server. ``make demo`` runs it after the proof.
+
 What is proved, and what is trusted
 ------------------------------------
 
-The intended end-to-end statement is that the C# core follows the modeled
-transitions, whose conservation properties are proved in F*. Completing the
-transaction proof is a prerequisite for that statement. Even then it depends on:
+The end-to-end statement is that the C# core follows the modeled
+transitions, whose conservation properties are proved in F*. It depends on:
 
 * The SQL backend matching each binding, runtime handles/receipt observations
   matching their specification types, and initialization establishing the
   modeled invariant.
 * SQLite's ``BEGIN IMMEDIATE`` serializing the relevant writes like the model's
   lock. Other writers bypassing the verified operations are outside the claim.
-* An explicit ``assume val acquire`` in ``PetStoreDb.fst``. Lock acquisition
-  is assumed to return; absence of starvation, deadlock, timeouts, or database
+* An explicit ``assume val acquire`` in ``PetStoreDb.fst``: the verified
+  ``divergent`` ``acquire_with_credit`` is assumed to return; absence of starvation, deadlock, timeouts, or database
   failures is not proved.
 * The unverified web layer, customer identification, display queries, and
   failure cleanup, as well as the general toolchain assumptions in
