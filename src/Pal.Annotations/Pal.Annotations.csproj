@@ -10,6 +10,12 @@
     <AssemblyName>Pal.Annotations</AssemblyName>
     <RootNamespace>PalLang</RootNamespace>
     <Description>Attributes and proof intrinsics for pal-csharp, a proof annotation language for C#.</Description>
+    <PackageId>FStarLang.PalCSharp.Annotations</PackageId>
+    <Authors>FStarLang</Authors>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/FStarLang/pal-csharp</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/FStarLang/pal-csharp</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
   </PropertyGroup>
 
   <!--

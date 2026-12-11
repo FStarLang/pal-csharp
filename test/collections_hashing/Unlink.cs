@@ -38,7 +38,7 @@ public class Unlink<T>
         if (nodes == null) return false;
         IEqualityComparer<T>? comparer = _comparer;
         int h = item is not null ? comparer!.GetHashCode(item) : 0;
-        Ghost<int> length0 = nodes.Length;
+        var length0 = Pal.Proof?.Snapshot(nodes.Length) ?? default;
         int free0 = _free;
         int i = 0;
         int last = -1;

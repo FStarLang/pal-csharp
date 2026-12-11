@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Pal.Compiler.Diagnostics;
 
 namespace Pal.Tool;
@@ -133,7 +134,18 @@ public static class Report
             if (!r.TryGetProperty("start_pos", out var start) ||
                 !start.TryGetProperty("line", out var lineNumber)) continue;
 
-            var precise = Containing(module, lineNumber.GetInt32());
+            var line = lineNumber.GetInt32();
+            var precise = Containing(module, line);
+            // Pulse can report both ranges on the enclosing bind (starting at the
+            // method's opening brace). Its innermost checker frame locates the call.
+            if (severity == "Error" && module.Fallback is { } decl &&
+                (precise is null || precise with { Line = decl.Line } == decl) &&
+                r.TryGetProperty("end_pos", out var end) && end.TryGetProperty("line", out var last) &&
+                last.GetInt32() > line && message.TryGetProperty("ctx", out var ctx) &&
+                ctx.ValueKind == JsonValueKind.Array && ctx.GetArrayLength() > 0 &&
+                ctx[0].ValueKind == JsonValueKind.String &&
+                ContextLine(ctx[0].GetString()!, module.File, line, last.GetInt32()) is { } inner)
+                precise = Containing(module, inner);
 
             // A warning that only maps to the module's fallback is almost never about the
             // program: F* warns about its own caches, its include path and its options,
@@ -149,6 +161,14 @@ public static class Report
         }
 
         return null;
+    }
+
+    private static int? ContextLine(string frame, string file, int first, int last)
+    {
+        var m = Regex.Match(frame, @"^@(.+)\((\d+),\d+-(\d+),\d+\):");
+        return m.Success && Path.GetFileName(m.Groups[1].Value) == file &&
+            int.TryParse(m.Groups[2].Value, out var start) && int.TryParse(m.Groups[3].Value, out var end) &&
+            first < start && start <= end && end <= last ? start : null;
     }
 
     /// <summary>

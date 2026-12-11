@@ -1,4 +1,4 @@
-// F86, F87: Pulse's native exceptions (FStarLang/FStar#4798), as §19 uses them.
+// F86, F87: Pulse's native exceptions, as §19 uses them.
 module ExceptionFacts
 #lang-pulse
 open Pulse.Lib.Pervasives

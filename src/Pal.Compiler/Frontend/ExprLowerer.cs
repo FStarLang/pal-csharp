@@ -25,6 +25,28 @@ public sealed partial class ExprLowerer(SemanticModel model, WellKnown known, Di
     /// </summary>
     public bool SpecPosition { get; } = specPosition;
 
+    // Erasure and specification arithmetic are distinct: a snapshot still uses code
+    // lowering, and an unconditional lemma's arguments still run in C#.
+    private bool? _erasedContext;
+    internal IrExpr Lower(ExpressionSyntax node, bool erased)
+    {
+        var saved = _erasedContext;
+        _erasedContext = erased;
+        try { return Lower(node); }
+        finally { _erasedContext = saved; }
+    }
+
+    internal static bool ErasedCall(IMethodSymbol method)
+    {
+        if (!method.IsConditional) return false;
+        var conditions = method.GetAttributes().Where(a =>
+            a.AttributeClass?.ToDisplayString() == "System.Diagnostics.ConditionalAttribute");
+        return conditions.Any() && conditions.All(a => a.ConstructorArguments is [{ Value: Loader.PalSymbol }]);
+    }
+
+    private bool ErasedContext(SyntaxNode node) => (_erasedContext ?? SpecPosition) ||
+        model.GetEnclosingSymbol(node.SpanStart) is IMethodSymbol enclosing && ErasedCall(enclosing);
+
     private static ExpressionSyntax Unbanged(ExpressionSyntax e) => e switch
     {
         PostfixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.SuppressNullableWarningExpression } sn => Unbanged(sn.Operand),
@@ -661,7 +683,7 @@ public sealed partial class ExprLowerer(SemanticModel model, WellKnown known, Di
     /// </summary>
     public IrExpr LowerConstructorInitializer(ConstructorInitializerSyntax node)
     {
-        if (!ArgumentsInOrder(node.ArgumentList)) return new IrLiteral(Locations.From(node), null);
+        if (!CheckArguments(node.ArgumentList)) return new IrLiteral(Locations.From(node), null);
         var loc = Locations.From(node);
         if (model.GetSymbolInfo(node).Symbol is not IMethodSymbol ctor ||
             ctor.ContainingType is not { } klass || !known.HasModel(klass))
@@ -742,7 +764,7 @@ public sealed partial class ExprLowerer(SemanticModel model, WellKnown known, Di
 
     private IrExpr LowerObjectCreation(BaseObjectCreationExpressionSyntax node, IrLoc loc)
     {
-        if (node.ArgumentList is { } arguments && !ArgumentsInOrder(arguments))
+        if (node.ArgumentList is { } arguments && !CheckArguments(arguments))
             return new IrLiteral(loc, null);
         // R29.1. `new KeyValuePair<K, V>(k, v)` is the pair `(k, v)`.
         // R29.4. So is `new DictionaryEntry(k, v)`, a pair of boxes.
@@ -1580,14 +1602,11 @@ public sealed partial class ExprLowerer(SemanticModel model, WellKnown known, Di
             StaticInitializer(shared, loc) is { } inlined)
             return inlined;
 
-        // R14.1b. `g.Value` on a `Ghost<T>` is the ghost value, and is transparent — exactly
-        // as `Ghost<T>` is transparent in a type (R14.1) and as a spec string, which is
-        // bound against parameters already unwrapped, never has to write it at all. A
-        // statement-position specification is an ordinary C# expression, so there `Ghost<T>`
-        // is a real type and C# demands the projection; nothing about the *meaning* changes
-        // when it is written, so nothing here does either.
+        // R14.1b. Only an erased expression can transparently read the witness.
         if (known.IsGhost(receiverType) && node.Name.Identifier.ValueText == "Value")
-            return Lower(node.Expression);
+            return ErasedContext(node) ? Lower(node.Expression) : Refused("PALCS0717", loc,
+                "`Ghost<T>.Value` throws when evaluated at runtime. Read it only in a " +
+                "specification, an erased snapshot, or a conditional proof call.");
 
         // R20.3. `x.HasValue` and `x.Value` on a `T?`. Reading `Value` obliges the
         // prover to show `HasValue`, which is what C#'s exception on a null makes it.
@@ -2536,15 +2555,21 @@ public sealed partial class ExprLowerer(SemanticModel model, WellKnown known, Di
             [ToDeclared(Lower(first), pair.Args[0]), ToDeclared(Lower(second), pair.Args[1])])
             { MachineArgs = true, Type = pair };
 
-    public bool ArgumentsInOrder(ArgumentListSyntax list)
+    public bool CheckArguments(ArgumentListSyntax list)
     {
         for (var i = 0; i < list.Arguments.Count; i++)
         {
             var arg = list.Arguments[i];
-            if (arg.NameColon is null) continue;
-            if (model.GetOperation(arg) is Microsoft.CodeAnalysis.Operations.IArgumentOperation
-                { Parameter: { Ordinal: var ordinal } } && ordinal == i)
-                continue;
+            var parameter = (model.GetOperation(arg) as Microsoft.CodeAnalysis.Operations.IArgumentOperation)?.Parameter;
+            if (parameter is not null && known.IsGhost(parameter.OriginalDefinition.Type) &&
+                !ErasedContext(arg) && parameter.ContainingSymbol is IMethodSymbol callee && !ErasedCall(callee))
+            {
+                diagnostics.Error("PALCS0716", Locations.From(arg),
+                    $"The explicit argument for ghost parameter `{parameter.Name}` is evaluated in C#. " +
+                    "Omit it on an executable call; the proof infers the erased argument.");
+                return false;
+            }
+            if (arg.NameColon is null || parameter?.Ordinal == i) continue;
             diagnostics.Unsupported(Locations.From(arg), "An out-of-position named argument",
                 "The translation currently requires parameter order. Reordering arguments " +
                 "without first evaluating them in source order changes C# semantics.");
@@ -2555,7 +2580,7 @@ public sealed partial class ExprLowerer(SemanticModel model, WellKnown known, Di
 
     private IrExpr LowerInvocation(InvocationExpressionSyntax node, IrLoc loc)
     {
-        if (!ArgumentsInOrder(node.ArgumentList)) return new IrLiteral(loc, null);
+        if (!CheckArguments(node.ArgumentList)) return new IrLiteral(loc, null);
         if (model.GetSymbolInfo(node).Symbol is not IMethodSymbol method) return Unsupported(node, loc);
 
         var args = node.ArgumentList.Arguments;

@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 
 namespace PalLang;
 
@@ -28,6 +29,7 @@ public static class SpecWalk
     public static bool Walkable<K, T>(SpecHeap<K> h, Seq<K> stack) where K : class => throw Ghost();
 
     /// <summary>A lemma: the empty stack owes nothing and is walkable.</summary>
+    [Conditional(Pal.Cond)]
     [RegionOp("Pulse.Lib.CSharp.RegionWalk.pending_empty")]
     public static void Empty<K, T>(bool reverse, SpecHeap<K> h, Seq<K> stack) where K : class => throw Ghost();
 
@@ -35,6 +37,7 @@ public static class SpecWalk
     /// A lemma: pushing the well-formed <paramref name="x"/> and moving to its near child
     /// (left, or right in reverse) keeps the keys still owed.
     /// </summary>
+    [Conditional(Pal.Cond)]
     [RegionOp("Pulse.Lib.CSharp.RegionWalk.descend")]
     public static void Descend<K, T>(bool reverse, SpecHeap<K> h, Seq<K> stack, K? x) where K : class => throw Ghost();
 
@@ -42,6 +45,7 @@ public static class SpecWalk
     /// A lemma: the top of a non-empty walkable stack owes its own key first, then the keys
     /// of its far child's tree, then what the rest of the stack owes.
     /// </summary>
+    [Conditional(Pal.Cond)]
     [RegionOp("Pulse.Lib.CSharp.RegionWalk.pop")]
     public static void Pop<K, T>(bool reverse, SpecHeap<K> h, Seq<K> stack) where K : class => throw Ghost();
 
@@ -51,10 +55,12 @@ public static class SpecWalk
     /// <paramref name="keys"/>[<paramref name="n"/>], and its far child's tree and the rest of
     /// the stack owe <paramref name="keys"/>[<paramref name="n"/>+1..].
     /// </summary>
+    [Conditional(Pal.Cond)]
     [RegionOp("Pulse.Lib.CSharp.RegionWalk.pop_at")]
     public static void PopAt<K, T>(bool reverse, SpecHeap<K> h, Seq<K> stack, Seq<T> keys, SpecInt n) where K : class => throw Ghost();
 
     /// <summary>A lemma: a walkable stack owes at least one key per pointer.</summary>
+    [Conditional(Pal.Cond)]
     [RegionOp("Pulse.Lib.CSharp.RegionWalk.walkable_length")]
     public static void Length<K, T>(bool reverse, SpecHeap<K> h, Seq<K> stack) where K : class => throw Ghost();
 
@@ -113,6 +119,7 @@ public static class SpecWalk
     public static Seq<K> BfNext<K, T>(SpecHeap<K> h, Seq<K> queue) where K : class => throw Ghost();
 
     /// <summary>A lemma: an empty trace and a queue owing (a sequence equal to) <paramref name="keys"/> start a visit.</summary>
+    [Conditional(Pal.Cond)]
     [RegionOp("Pulse.Lib.CSharp.RegionWalk.bf_start")]
     public static void BfStart<K, T, X>(Seq<T> keys, Seq<((T, X), bool)> tr, Seq<T> pending) where K : class => throw Ghost();
 
@@ -121,6 +128,7 @@ public static class SpecWalk
     /// call the callback on it, enqueue its non-null children — keeps the visit when the
     /// call returns true, and ends the walk when it returns false.
     /// </summary>
+    [Conditional(Pal.Cond)]
     [RegionOp("Pulse.Lib.CSharp.RegionWalk.bf_dequeue")]
     public static void BfDequeue<K, T, X>(SpecHeap<K> h, Seq<K> queue, Seq<T> keys, Seq<((T, X), bool)> tr) where K : class => throw Ghost();
 

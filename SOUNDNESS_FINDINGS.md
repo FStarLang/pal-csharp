@@ -460,8 +460,10 @@ struct field.
 **`Old`.** `Old(a[i])` captures the pre-state array *and* the pre-state index, which is the
 subtle case and the one usually gotten wrong.
 
-**Ghost erasure.** `Ghost<T>.Value` throws at runtime and `SpecInt`→`int` is a C# compile
-error (CS0030), so a ghost value cannot become a program value. `[Spec]` functions cannot be
+**Ghost erasure.** Executable reads of `Ghost<T>.Value` are refused (PALCS0717), since the
+C# getter throws. Executable calls must omit erased ghost arguments (PALCS0716), so C# cannot
+evaluate an argument the proof treats as erased. `SpecInt`→`int` is a C# compile
+error (CS0030). `[Spec]` functions cannot be
 called from executable code (PALCS0001), which closes the corresponding route: `SpecInt`
 mathematics can never be substituted for C#'s 32-bit semantics at runtime.
 

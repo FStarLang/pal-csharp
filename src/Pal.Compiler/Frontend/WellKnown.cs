@@ -18,13 +18,18 @@ public sealed class WellKnown
     {
         Compilation = c;
         obliviousStrings = c.Options.NullableContextOptions == NullableContextOptions.Disable;
+        // Compilation-wide lookup prefers source, including lookalikes of Pal.Proof.
+        var assemblyName = typeof(PalLang.Pal).Assembly.GetName().Name;
+        var annotations = c.SourceModule.ReferencedAssemblySymbols.Single(a => a.Name == assemblyName);
         INamedTypeSymbol Type(string name) =>
-            c.GetTypeByMetadataName($"{Namespace}.{name}")
+            annotations.GetTypeByMetadataName($"{Namespace}.{name}")
             ?? throw new InvalidOperationException(
                 $"Pal.Annotations is not referenced: {Namespace}.{name} not found.");
 
         Pal = Type("Pal");
         Ghost = Type("Ghost`1");
+        ProofReceiver = Pal.GetMembers("Proof").OfType<IFieldSymbol>().Single();
+        Snapshot = Type("ProofContext").GetMembers("Snapshot").OfType<IMethodSymbol>().Single();
         Seq = Type("Seq`1");
         SpecInt = Type("SpecInt");
         SpecNat = Type("SpecNat");
@@ -96,6 +101,8 @@ public sealed class WellKnown
 
     public INamedTypeSymbol Pal { get; }
     public INamedTypeSymbol Ghost { get; }
+    internal IFieldSymbol ProofReceiver { get; }
+    internal IMethodSymbol Snapshot { get; }
     public INamedTypeSymbol Seq { get; }
     public INamedTypeSymbol SpecInt { get; }
     public INamedTypeSymbol SpecNat { get; }

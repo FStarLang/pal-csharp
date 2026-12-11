@@ -123,14 +123,11 @@ palcs -o out MyProgram.cs        # C# ─► Pulse
 ```
 
 The F\* version is pinned and used by both local builds and CI, so the two cannot drift.
-There are two kinds of pin. [`tools/fstar-version.txt`](tools/fstar-version.txt) names a
-nightly binary release, which bundles Pulse. [`tools/fstar-source.txt`](tools/fstar-source.txt),
-when present, takes precedence: it pins F\* built from source at fixed commits, which is how
-the repository tracks an F\* pull request that has no release yet. The current pin is
-FStarLang/FStar#4798 (native Pulse exceptions, §19 of the translation document) merged with
-master. A source build needs an OCaml switch with F\*'s dependencies; `make tools` then
-clones, builds and installs it into `tools/fstar` in the binary-release layout, with the
-pinned Z3 (5.3.0).
+`make tools` installs the [FStarLang/fstar-nightly](https://github.com/FStarLang/fstar-nightly)
+binary release named in [`tools/fstar-version.txt`](tools/fstar-version.txt) into
+`tools/fstar`, including Pulse and Z3. No F\* source build is needed.
+To test an unreleased F\* change, an optional `tools/fstar-source.txt` takes
+precedence over the nightly pin (see `tools/install-fstar.sh`).
 
 ### Reading the generated Pulse interactively
 

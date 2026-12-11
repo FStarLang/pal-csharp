@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 
 namespace PalLang;
 
@@ -63,6 +64,7 @@ public static class SpecRing
     public static Seq<T> RemoveAt<T>(Seq<T> s, SpecInt i) => throw Ghost();
 
     /// <summary>A lemma: a node of the ring is held, and so are its neighbours, which are in the ring, non-null, right after and right before it (cyclically); it is first exactly when it is <paramref name="hd"/>, inserting before its next node puts the new node right after it, and the item at its position is its own.</summary>
+    [Conditional(Pal.Cond)]
     [RegionOp("Pulse.Lib.CSharp.RegionRing.neighbours")]
     public static void Neighbours<K>(SpecHeap<K> h, K? hd, SpecInt n, K x) where K : class => throw Ghost();
 
@@ -74,14 +76,17 @@ public static class SpecRing
     /// each keeping every view -- makes the ring one longer, with <paramref name="nw"/> at
     /// <see cref="InsIndex"/>.
     /// </summary>
+    [Conditional(Pal.Cond)]
     [RegionOp("Pulse.Lib.CSharp.RegionRing.inserted3")]
     public static void Inserted<K>(SpecHeap<K> h0, SpecHeap<K> h1, SpecHeap<K> h2, SpecHeap<K> h3, K? hd, SpecInt n, K node, K nw) where K : class => throw Ghost();
 
     /// <summary>A lemma: <paramref name="nw"/>, its links both set to itself (<paramref name="h1"/>, its view kept), is the ring of one, which is the empty ring of <paramref name="hd"/> with it inserted at 0.</summary>
+    [Conditional(Pal.Cond)]
     [RegionOp("Pulse.Lib.CSharp.RegionRing.single")]
     public static void Single<K>(SpecHeap<K> h0, SpecHeap<K> h1, K? hd, SpecInt n, K nw) where K : class => throw Ghost();
 
     /// <summary>A lemma: <paramref name="nw"/>, allocated into <paramref name="h0"/> giving <paramref name="ha"/>, is not in the ring, which with its items is unchanged.</summary>
+    [Conditional(Pal.Cond)]
     [RegionOp("Pulse.Lib.CSharp.RegionRing.allocated")]
     public static void Allocated<K>(SpecHeap<K> h0, SpecHeap<K> ha, K? hd, SpecInt n, K nw) where K : class => throw Ghost();
 
@@ -90,26 +95,32 @@ public static class SpecRing
     /// then inserted at <paramref name="k"/> into <paramref name="o"/>'s ring keeping every view
     /// (<paramref name="h1"/>), makes <paramref name="o"/>'s ring one longer, with its item at <paramref name="k"/>.
     /// </summary>
+    [Conditional(Pal.Cond)]
     [RegionOp("Pulse.Lib.CSharp.RegionRing.adopted")]
     public static void Adopted<K, O>(SpecHeap<K> h0, SpecHeap<K> ha, SpecHeap<K> h1, K? hd0, SpecInt n0, K? hd1, K nw, SpecInt k, O o) where K : class where O : class => throw Ghost();
 
     /// <summary>A lemma: the ring with <paramref name="nw"/> last, entered at <paramref name="nw"/>, has it first.</summary>
+    [Conditional(Pal.Cond)]
     [RegionOp("Pulse.Lib.CSharp.RegionRing.rotated")]
     public static void Rotated<K>(SpecHeap<K> h, K? hd, SpecInt n, Seq<K> s0, K nw) where K : class => throw Ghost();
 
     /// <summary>A lemma: inserting before the first node of a nonempty ring puts the new node last.</summary>
+    [Conditional(Pal.Cond)]
     [RegionOp("Pulse.Lib.CSharp.RegionRing.ins_head")]
     public static void InsHead<K>(SpecHeap<K> h, K? hd, SpecInt n) where K : class => throw Ghost();
 
     /// <summary>A lemma: the ring has <paramref name="n"/> nodes; when there are any, the first is <paramref name="hd"/>, held, at position 0, and the last is the one before it, at position <c>n - 1</c>.</summary>
+    [Conditional(Pal.Cond)]
     [RegionOp("Pulse.Lib.CSharp.RegionRing.ends")]
     public static void Ends<K>(SpecHeap<K> h, K? hd, SpecInt n) where K : class => throw Ghost();
 
     /// <summary>A lemma: a node of <paramref name="o"/>'s ring is held and owned by <paramref name="o"/>; the ring is not empty, and the node is its own next exactly when it is the only one, which is then <paramref name="hd"/>.</summary>
+    [Conditional(Pal.Cond)]
     [RegionOp("Pulse.Lib.CSharp.RegionRing.member")]
     public static void Member<K, O>(SpecHeap<K> h, K? hd, SpecInt n, K x, O o) where K : class where O : class => throw Ghost();
 
     /// <summary>A lemma: a node <paramref name="h"/> holds is owned by the owner of a ring exactly when it is in the ring.</summary>
+    [Conditional(Pal.Cond)]
     [RegionOp("Pulse.Lib.CSharp.RegionRing.owns")]
     public static void Owns<K, O>(SpecHeap<K> h, K? hd, SpecInt n, K x, O o) where K : class where O : class => throw Ghost();
 
@@ -121,6 +132,7 @@ public static class SpecRing
     /// first) as <paramref name="o"/>'s ring without <paramref name="x"/>, and its items without
     /// <paramref name="x"/>'s.
     /// </summary>
+    [Conditional(Pal.Cond)]
     [RegionOp("Pulse.Lib.CSharp.RegionRing.removed")]
     public static void Removed<K, O>(SpecHeap<K> h0, SpecHeap<K> h1, K? hd, SpecInt n, K x, K? hd1, O o) where K : class where O : class => throw Ghost();
 
@@ -145,14 +157,17 @@ public static class SpecRing
     public static SpecInt LastFrom<T>(Seq<T> s, T value, SpecInt i) => throw Ghost();
 
     /// <summary>A lemma: a forward search from <paramref name="i"/> (at least 0) is -1 past the end, <paramref name="i"/> when the element there matches, and the search from <c>i + 1</c> otherwise.</summary>
+    [Conditional(Pal.Cond)]
     [SpecOp("Pulse.Lib.CSharp.RegionRing.find_step")]
     public static void FindStep<T>(Seq<T> s, T value, SpecInt i) => throw Ghost();
 
     /// <summary>A lemma: a backward search from <paramref name="i"/> (before the end) is -1 before 0, <paramref name="i"/> when the element there matches, and the search from <c>i - 1</c> otherwise.</summary>
+    [Conditional(Pal.Cond)]
     [SpecOp("Pulse.Lib.CSharp.RegionRing.last_step")]
     public static void LastStep<T>(Seq<T> s, T value, SpecInt i) => throw Ghost();
 
     /// <summary>A lemma: the node at position <paramref name="k"/> of the ring, when there is one, is held, non-null, and at <paramref name="k"/>.</summary>
+    [Conditional(Pal.Cond)]
     [RegionOp("Pulse.Lib.CSharp.RegionRing.at")]
     public static void At<K>(SpecHeap<K> h, K? hd, SpecInt n, SpecInt k) where K : class => throw Ghost();
     /// <summary>The node after <paramref name="x"/> (<c>LinkedListNode.Next</c>): its next link, or null when that is the ring's first node <paramref name="hd"/> again or <paramref name="x"/> is detached.</summary>
@@ -164,6 +179,7 @@ public static class SpecRing
     public static K? Pred<K>(SpecHeap<K> h, K? hd, K x) where K : class => throw Ghost();
 
     /// <summary>A lemma: in a ring, <see cref="Succ{K}"/> and <see cref="Pred{K}"/> of a node at position <c>i</c> are the nodes at <c>i + 1</c> and <c>i - 1</c>, null past the ends.</summary>
+    [Conditional(Pal.Cond)]
     [RegionOp("Pulse.Lib.CSharp.RegionRing.succ_at")]
     public static void SuccAt<K>(SpecHeap<K> h, K? hd, SpecInt n, K x) where K : class => throw Ghost();
 
@@ -172,26 +188,32 @@ public static class SpecRing
     public static bool Cleared<K>(SpecHeap<K> h0, SpecHeap<K> h, Seq<K> s, SpecInt k) where K : class => throw Ghost();
 
     /// <summary>A lemma: nothing of the ring is cleared yet, and a nonempty ring's first node is at position 0.</summary>
+    [Conditional(Pal.Cond)]
     [RegionOp("Pulse.Lib.CSharp.RegionRing.clear_start")]
     public static void ClearStart<K>(SpecHeap<K> h0, K? hd, SpecInt n) where K : class => throw Ghost();
 
     /// <summary>A lemma: the node at the end of a cleared prefix of <paramref name="o"/>'s ring is held, owned by <paramref name="o"/>, and its <see cref="Succ{K}"/> is the ring's next node (null after the last).</summary>
+    [Conditional(Pal.Cond)]
     [RegionOp("Pulse.Lib.CSharp.RegionRing.clear_next")]
     public static void ClearNext<K, O>(SpecHeap<K> h0, SpecHeap<K> h, K? hd, SpecInt n, K x, O o) where K : class where O : class => throw Ghost();
 
     /// <summary>A lemma: detaching the node at the end of a cleared prefix extends the prefix by one.</summary>
+    [Conditional(Pal.Cond)]
     [RegionOp("Pulse.Lib.CSharp.RegionRing.clear_step")]
     public static void ClearStep<K>(SpecHeap<K> h0, SpecHeap<K> h1, SpecHeap<K> h2, K? hd, SpecInt n, K x) where K : class => throw Ghost();
 
     /// <summary>A lemma: <paramref name="o"/>'s ring cleared to its end leaves <paramref name="o"/> the empty ring.</summary>
+    [Conditional(Pal.Cond)]
     [RegionOp("Pulse.Lib.CSharp.RegionRing.clear_done")]
     public static void ClearDone<K, O>(SpecHeap<K> h0, SpecHeap<K> h, K? hd, SpecInt n, O o) where K : class where O : class => throw Ghost();
 
     /// <summary>A lemma: a write that changes <paramref name="x"/>'s owner but not its links keeps the ring through it.</summary>
+    [Conditional(Pal.Cond)]
     [RegionOp("Pulse.Lib.CSharp.RegionRing.reowned")]
     public static void Reowned<K>(SpecHeap<K> h1, SpecHeap<K> h2, K? hd, SpecInt n, K x) where K : class => throw Ghost();
 
     /// <summary>A lemma: a node of the heap with no owner, inserted into <paramref name="o"/>'s ring at <paramref name="k"/> and then given <paramref name="o"/> as its owner, is <paramref name="o"/>'s, with its item at <paramref name="k"/>.</summary>
+    [Conditional(Pal.Cond)]
     [RegionOp("Pulse.Lib.CSharp.RegionRing.reattached")]
     public static void Reattached<K, O>(SpecHeap<K> h0, SpecHeap<K> h1, SpecHeap<K> h2, K? hd0, SpecInt n0, K? hd1, K nw, SpecInt k, O o) where K : class where O : class => throw Ghost();
 }
