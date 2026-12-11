@@ -97,6 +97,25 @@ Pulse out — and the whole M1 acceptance suite passes.
 
 ## Quick start
 
+**Try it in your browser:** [Open in GitHub Codespaces](https://codespaces.new/FStarLang/pal-csharp).
+The devcontainer builds the checkout's `palcs`, installs the pinned F* nightly
+and bundled Z3, and checks both Adler-32 implementations before the editor
+opens. No local .NET SDK or published NuGet package is needed. The same setup
+works with **Dev Containers: Reopen in Container** in VS Code on x86-64.
+
+From the repository root in the container terminal:
+
+```bash
+cd examples/adler32
+palcs make -j2 Adler32.cs Adler32Variant.cs
+```
+
+The first interactive run should reuse the proofs from setup. Try changing
+`s1 < BASE` to `s1 > BASE` in an `Adler32.Update` loop invariant, rerun the
+command to see the C# diagnostic, then undo the edit and run it again.
+
+For a local checkout without the devcontainer:
+
 ```bash
 make tools        # install the pinned F*/Pulse toolchain into tools/fstar
 make              # build the translator

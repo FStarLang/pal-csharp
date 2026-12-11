@@ -1,0 +1,19 @@
+{
+  "name": "PAL-C# verifier",
+  "image": "mcr.microsoft.com/devcontainers/dotnet:2-10.0-noble",
+  "remoteUser": "vscode",
+  "remoteEnv": {
+    "PATH": "${containerWorkspaceFolder}/src/Pal.Tool/bin/Debug/net10.0:${containerWorkspaceFolder}/tools/fstar/bin:${containerEnv:PATH}",
+    "PALCS_FSTAR": "${containerWorkspaceFolder}/tools/fstar/bin/fstar.exe"
+  },
+  "postCreateCommand": "make -j2 build tools && cd examples/adler32 && palcs make -j2 Adler32.cs Adler32Variant.cs",
+  "waitFor": "postCreateCommand",
+  "customizations": {
+    "vscode": {
+      "extensions": ["ms-dotnettools.csharp", "FStarLang.fstar-vscode-assistant"]
+    },
+    "codespaces": {
+      "openFiles": ["examples/adler32/README.md", "examples/adler32/Adler32.cs"]
+    }
+  }
+}
