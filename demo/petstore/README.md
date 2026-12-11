@@ -136,6 +136,11 @@ that every rejected cart is untouched, and that order ids run 1..n:
 python3 scripts/stress.py http://localhost:5077 300 48
 ```
 
+`scripts/smoke.sh` does all of this unattended: it builds the app, starts it on a fresh
+database and a free local port, runs the stress test, and stops the server. From the
+repository root, `make demo` runs the proof and then the smoke test; `make test` (and so
+CI) includes it.
+
 ## What is trusted
 
 The proof covers `Ops.cs`, which is translated from the C# that actually runs. It rests
@@ -156,8 +161,9 @@ on the following assumptions:
    operation's reads and writes happen inside that transaction. This is trusted to
    serialize transactions the way `L.acquire`/`L.release` on the model's lock does.
 4. **Liveness is not proved.** Acquiring a lock may block. The model makes this a single
-   explicit assumption, `assume val acquire` in `PetStoreDb.fst`: it returns the lock's
-   invariant, as `L.acquire` does, but is stated as terminating. So the theorem is one
+   explicit assumption, `assume val acquire` in `PetStoreDb.fst`: it has the specification
+   of the verified `divergent fn acquire_with_credit` (which buys the later credit that
+   `L.release` needs, then calls `L.acquire`), but is stated as terminating. So the theorem is one
    of partial correctness: if an operation returns, its contract holds.
 5. **Everything else in `Web/`.** That covers the UI, the cookie that names the customer,
    and the read-only display queries. None of it writes to the database except through
