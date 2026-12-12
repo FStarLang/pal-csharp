@@ -1660,8 +1660,10 @@ The emitter invokes the general-purpose ghost lemma `A.pts_to_len a #p` before
 the loop and, for arrays passed as array arguments (including callback captures) to calls
 in its guard, body or step, at each normal iteration exit. Calls inside expression
 preludes, such as an assignment in a condition, count too. If an array argument is not
-an owning array slot, it may alias any loop-carried array, so the emitter conservatively
-bridges all loop-carried arrays with mutable contents. It connects both the entry and current
+an owning array slot, a never-rebound local initialized from a known owner (or a chain
+of such locals) identifies that owner. Otherwise it may alias any in-scope writable
+array of the same type. The emitter carries those owners even if only the alias is named in the loop, and frames
+their lengths rather than their contents. It connects both the entry and current
 contents to the same immutable `A.length a`, proving the equality even after a helper
 returns arbitrary contents with no explicit length postcondition. Each tail branch
 establishes this fact before meeting the invariant; escape paths that re-enter the loop's

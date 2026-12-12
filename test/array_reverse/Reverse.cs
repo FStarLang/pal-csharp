@@ -129,26 +129,26 @@ public static class Arrays
 
     [Requires("a.Length > 0")]
     [Ensures("Contents(a).Length == Old(Contents(a)).Length")]
-    public static void CallThroughAlias(int[] a)
+    [Ensures("Contents(other) == Old(Contents(other))")]
+    public static void CallThroughAlias(int[] a, int[] other)
     {
         int[] alias = a;
         for (int i = 0; i < 2; i++)
         {
             Pal.Invariant(0 <= i && i <= 2);
-            a[0] = 1;
             Touch(alias);
         }
     }
 
     [Requires("a.Length > 0")]
     [Ensures("Contents(a).Length == Old(Contents(a)).Length")]
-    public static void CallThroughAliasInGuard(int[] a)
+    public static void CallThroughAliasInGuard(int[] a, int[] other)
     {
-        int[] alias = a;
+        int[] alias = other;
+        alias = a;
         while (TouchCondition(alias))
         {
             Pal.Decreases(0);
-            a[0] = 1;
         }
     }
 
