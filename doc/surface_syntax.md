@@ -100,7 +100,6 @@ Both forms lower to the same thing. Mix them freely.
 | `IsPermutation(s, t)` | `s` is a rearrangement of `t` |
 | `SetAt(s, i, v)`, `Slice(s, i, j)` | ghost sequence update and subsequence |
 | `Splice(s, i, j, t)`, `Reverse(s)` | `s` with `[i, j)` replaced by `t`; `s` reversed |
-| `Ring(s, h, n)` | the `n` elements of a circular buffer `s` from `h`, wrapping once (`0 <= h <= s.Length`, `0 <= n <= s.Length`; else empty) |
 | `IndexOf(s, x)`, `IndexOf(s, x, i, n)` | first match of `x` in `s` (or in `[i, i+n)`), else `-1` |
 | `LastIndexOf(s, x)`, `LastIndexOf(s, x, index, count)` | last match, searching back from `index` over `count` elements |
 | `DefaultEquals(a, b)` | `EqualityComparer<T>.Default.Equals(a, b)` |
@@ -117,10 +116,6 @@ Both forms lower to the same thing. Mix them freely.
 | `ConvertAll(s, f)` | `s` mapped through the `Converter<T, TOutput>` `f` (R26.3) |
 | `Permutation(s, t)` | `t` is a rearrangement of `s`, by an explicit bijection (R26.7) |
 | `SortedRange(s0, s1, i, n, c)` | `s1` is `s0` with `[i, i+n)` sorted under `c ?? Comparer<T>.Default`: what `Array.Sort(a, i, n, c)` does (R26.7) |
-| `IsHeap(s, c)`, `HeapMin(s, x, c)` | `s` of `(element, priority)` pairs is a 4-ary min-heap under `c`; no node of `s` is below `x` (R26.10) |
-| `HeapUp`, `HeapDown`, `HeapUpStop`, `HeapDownStop`, `HeapMinChild` | sift-up/sift-down loop invariants and exit conditions (R26.10) |
-| `Tree<V>(x)`, `WellFormed(x)` | the `SpecTree<V>` of views a `[Region]` pointer reaches; every path from it ends at `null` (R27.7) |
-| `Heap<K>()` | the `SpecHeap<K>` of `[Region]` class `K` the method holds: on entry under `Old`, on exit in `ensures`, here in a ghost statement (R27.21) |
 | `ReferenceEquals(a, b)` | `a` and `b` are the same reference; each is a class-typed parameter (or `@this`) or an enumerator's borrowing field (R28.3) |
 | `s.Length`, `s[i]` on a `Seq<T>` | length and indexing of a ghost sequence |
 | `Same(a, b)` | `a == b`, where C# refuses `==` — an unconstrained type parameter |
@@ -1226,141 +1221,6 @@ will not do, and not before.
 See `test/dll_segment` for the whole of the above as a working test.
 
 ---
-
-### `[Region]`: tree nodes owned as one region
-
-```csharp
-public sealed class SearchTree<T>
-{
-    private readonly IComparer<T> comparer;
-    private Node? root;
-
-    [Model]
-    private TreeModel<T> Model => new TreeModel<T> { Nodes = Pal.Tree<(T, bool)>(root), Comparer = comparer };
-
-    [Region]
-    internal sealed class Node
-    {
-        public T Item;
-        public Node? Left;
-        public Node? Right;
-        public bool IsRed;
-
-        [Model]
-        private (T, bool) View => (Item, IsRed);
-    }
-}
-```
-
-A `[Region]` class is a node type whose objects belong, all together, to whichever object
-holds a field of that type. That object's invariant owns a ghost heap of every node (a
-*region*), so nodes may be reached by several pointers at once, as in a red-black tree's
-top-down re-linking. The class must be `sealed` and must declare exactly two nullable fields
-of its own type: the left and right children, in declaration order. Its optional `[Model]`
-is the *view* of one node. The class has no methods of its own.
-
-In the owner's model and contracts, and in loop invariants:
-
-* `Pal.Tree<V>(x)` is the `SpecTree<V>` of views reached from `x`;
-* `Pal.WellFormed(x)` says every path from `x` ends at `null`.
-
-A loop down the tree reads like this:
-
-```csharp
-Node? current = root;
-while (current != null)
-{
-    Pal.Decreases(Pal.Tree<(T, bool)>(current).Size);
-    Pal.Invariant(Pal.Implies(!Pal.Returned(), Pal.WellFormed(current) &&
-                  SpecSearchTree.Contains(comparer, Pal.Tree<(T, bool)>(current), item) ==
-                  SpecSearchTree.Contains(comparer, Pal.Tree<(T, bool)>(root), item)));
-    ...
-    current = order < 0 ? current.Left : current.Right;
-}
-```
-
-The guard `!Pal.Returned()` is needed when the body can `return`: the iteration that
-returns leaves `current` unconstrained (doc/translation.md R27.10).
-
-`PalLang.SpecSearchTree` has the searches over a `SpecTree<(T, TTag)>`: `Contains`,
-`Find`, `Leftmost`, `Rightmost` and `HeapIndex`. Each follows the path the code follows, so
-none needs an ordering hypothesis.
-
-An owner of a region is always held whole (no `Pal.Share`). `new Node(...)` allocates in the
-region when `Node`'s constructor only assigns its fields. See doc/translation.md §27.
-
-#### Re-linking the tree: `[Open]`, `[RegionOp]`, `Pal.Heap`
-
-An update that re-links nodes in place is specified over the region's heap. `Pal.Heap<Node>()`
-is that heap (`SpecHeap<Node>`), and a ghost local snapshots it between steps:
-
-```csharp
-[Open]
-[Requires("parent != null")]
-[Ensures("SpecTopDown.Balanced<SortedSet<T>.Node, T>(Pal.Old(Pal.Heap<SortedSet<T>.Node>()), " +
-         "Pal.Heap<SortedSet<T>.Node>(), Pal.Old(@this.root), @this.root, current, Pal.Old(parent), parent, greatGrandParent)")]
-private void InsertionBalance(Node current, ref Node parent, Node grandParent,
-                              [AllowNull] Node greatGrandParent)
-{
-    var h0 = Pal.Proof?.Snapshot(Pal.Heap<Node>()) ?? default;
-    ...
-}
-```
-
-* `[Open]` runs an owner's helper with the invariant unfolded: its contract names the fields
-  (`@this.root`) and the heap. Use it for helpers called mid-update (R27.23).
-* `ref Node p` passes a region pointer by reference. The cell may hold `null`.
-* `[AllowNull]` (`System.Diagnostics.CodeAnalysis`) on a parameter makes it nullable for the
-  proof, when callers pass `null` through a `!` (R27.28).
-* `[RegionOp("F")]` declares a static ghost operation over a region. Its first type argument
-  is the `[Region]` class, and `F` takes the class's view and links first. A `void` one is a
-  lemma called as a statement (R27.22).
-
-`PalLang.SpecTopDown` holds the `[RegionOp]`s for top-down red-black insertion: the props
-`Node`'s helpers ensure (`Recolored`, `Split4ed`, `Rotated`, `Relinked`, `Replaced`), the
-loop invariant `Inv` and measure `Measure`, the ghost steps (`Start`, `AtCur`, `Look`,
-`Split`, `AfterBalance`, …) and `Inserted(c, s, k)`, the set `s` with `k` added at its lower
-bound (R27.26).
-
-#### Rings: `[Region(Cyclic = true)]` and `SpecRing`
-
-A circular doubly-linked list keeps its nodes in a cyclic region:
-
-```csharp
-[Invariant("SpecRing.Ring<LinkedListNode<T>, LinkedList<T>>(Pal.Heap<LinkedListNode<T>>(), head, count, @this)")]
-public class LinkedList<T>
-{
-    internal LinkedListNode<T>? head;
-    internal int count;
-    ...
-}
-
-[Region(Cyclic = true)]
-public sealed class LinkedListNode<T>
-{
-    internal LinkedList<T>? list;
-    internal LinkedListNode<T>? next;
-    internal LinkedListNode<T>? prev;
-    internal T item;
-
-    [Model]
-    private (T, LinkedList<T>?) View => (item, list);
-}
-```
-
-* The two self-typed fields are the ring's `next` and `prev` links. The view is a pair:
-  the item, and the owner every node points back to.
-* The owner's invariant may name `@this`.
-* `Pal.Tree` and the other tree intrinsics are refused (PALCS0780).
-* `PalLang.SpecRing` states the shape:
-  * `Ring`, `Shape`, `Nodes`, `Items`, `Item` and `Owner`;
-  * `Pos`, `InsertAt` and `RemoveAt` over sequences;
-  * searches (`IndexOf`, `LastIndexOf`, `IndexFrom`, `LastFrom`);
-  * lemmas called as ghost statements (`Neighbours`, `Ends`, `Member`, `Removed`,
-    `Adopted`, `FindStep`, …).
-
-A method that walks the ring calls `Neighbours` on the current node, to learn its links'
-positions, and `Ends`, to learn that the walk comes back to `head`. See doc/translation.md §31.
 
 ## 10. Generics
 

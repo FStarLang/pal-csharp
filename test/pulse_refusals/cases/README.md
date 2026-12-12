@@ -81,7 +81,7 @@ invariant would make this case verify.
 | `ListModelWrong` | The §10 inductive model refuses a false claim too. |
 | `GenericModelWrong` | So does §15's, at the class's type binders. |
 
-† Counter-test: this program verified before the bug named in `SOUNDNESS_FINDINGS.md` was
+† Counter-test: this program verified before the bug named in `doc/soundness-audit.md` was
 fixed.
 
 ## Writing a case

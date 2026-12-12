@@ -49,7 +49,7 @@ build workers cannot retain the lock after their build finishes.
 
 ## Findings and residual trust
 
-The older `SOUNDNESS_FINDINGS.md` is a historical report, not a current certificate
+The older [soundness audit](soundness-audit.md) is a historical report, not a current certificate
 of the trust boundary.
 
 ### Confirmed baseline counterexamples

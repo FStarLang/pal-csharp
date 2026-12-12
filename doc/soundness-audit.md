@@ -1,7 +1,7 @@
 # Soundness audit of `pal-csharp`
 
 > Historical report. Its trust-boundary assessment below is superseded by
-> [the soundness campaign](doc/soundness-campaign.md): the array/span length
+> [the soundness campaign](soundness-campaign.md): the array/span length
 > axioms are inconsistent with the larger types they quantify over, and further
 > semantic counterexamples have been reproduced. Do not treat this report's
 > "all true of the CLR" language as a current soundness claim.

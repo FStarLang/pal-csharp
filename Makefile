@@ -1,4 +1,4 @@
-.PHONY: all tools build lib test acceptance examples samples clean
+.PHONY: all tools build lib test acceptance examples samples demo clean
 
 FSTAR_EXE ?= tools/run-fstar.sh
 
@@ -23,7 +23,7 @@ lib: tools
 # actually produced — in the examples as well as in the tests. An example that is not
 # gated is worse than no example: it is a claim about the tool that stopped being true
 # without anyone noticing.
-test: acceptance samples
+test: acceptance samples demo
 
 # These lints read test and example output, not sample output. Don't make
 # acceptance wait for the slowest dotnet/runtime proof.
@@ -40,8 +40,14 @@ examples: tools build lib
 samples: tools build lib
 	$(MAKE) -C samples
 
+# The demo applications (demo/*): verified, then built and run end to end, so that a
+# demo whose proof or runtime has rotted fails the gate like any other test.
+demo: tools build lib
+	$(MAKE) -C demo
+
 clean:
 	$(MAKE) -C test clean
+	$(MAKE) -C demo clean
 	$(MAKE) -C samples clean
 	$(MAKE) -C examples clean
 	$(MAKE) -C pulse clean
