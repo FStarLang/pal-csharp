@@ -139,6 +139,50 @@ file, your editor and F*'s interactive mode can check it while you work on
 it. :doc:`extending` describes the other ways to bring F* and Pulse
 definitions into C#.
 
+Re-bracketing a list
+--------------------
+
+A method that appends in several steps often leaves a list-valued resource holding
+``(c @ a) @ b``, where its contract says ``c @ (a @ b)``, or ``c @ f x @ f y``
+where the contract says ``c @ f (x @ y)``. The solver can prove these equal, but it
+has to find the right instances of ``append_assoc`` and of ``f``'s distributing lemma
+among everything in context, and that search gets expensive, or does not end, as the
+number of parts grows.
+
+``Pulse.Lib.CSharp.ListCanon.canon`` is an F* tactic that proves such an equation by
+computing instead. It reduces both sides to a normal form, using that append is
+associative, that ``[]`` is its unit, and that a function with a law
+``f (x @ y) == f x @ f y`` can be pushed through append. The sides are equal when the
+normal forms are. It issues no solver query. The library ships the laws for
+``List.map`` and ``List.concatMap`` (``map_append`` and ``flatMap_append``). For your
+own function, state its law once and tag it with ``[@@LC.canon_law]`` (``LC`` is
+``Pulse.Lib.CSharp.ListCanon``), or name it in a single call, as ``canon [`%law]``.
+``canon [`%f]`` unfolds a definition first. This mirrors ``@[simp]`` and ``simp [h]``
+in Lean:
+
+.. literalinclude:: ../test/pulse_facts/ListCanonFacts.fst
+   :language: fstar
+   :start-at: let enc (xs
+   :end-at: by (LC.canon [`%member])
+
+``canon`` decides equality up to those laws; it does not close goals. ``x @ y == y @ x``
+is rejected, because append is not commutative, and so is an equation that needs a law
+it was not given. It does not handle laws with premises, laws that change the element
+type, or equations between literals such as ``['a'] @ ['b'] == ['a'; 'b']``.
+
+``Pulse.Lib.CSharp.ListReshape.reshape`` applies it to the content of a resource, in a
+ghost statement. It takes any function from the list to an ``slprop``, the names to give
+``canon``, and the list the resource should hold:
+
+.. literalinclude:: ../test/pulse_facts/ListCanonFacts.fst
+   :language: fstar
+   :start-at: /// A predicate in the shape of a writer's
+   :end-at: }
+
+A wrong target is rejected. Pulse reports it as a failed pure property, with the
+equation it could not prove; the tactic's own message appears only when the equation is
+checked outside Pulse.
+
 Ghost parameters and ghost values
 ---------------------------------
 
