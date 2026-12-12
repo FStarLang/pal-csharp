@@ -12,7 +12,9 @@ module Pulse.Lib.CSharp.ListCanon
 /// parts, and an `append_assoc` pattern that fires on its own output does not terminate.
 /// `canon` replaces the search with a computation: both sides are reduced to a normal form
 /// by a function whose correctness is proved once, below, and the sides are equal when the
-/// normal forms are. It issues no SMT query.
+/// normal forms are. It issues no SMT query. This is the technique of
+/// `FStar.Tactics.CanonMonoid`, with a node (`Hom`) for functions that distribute over
+/// append, which `canon_monoid` has no place for; see `doc/list-canon.md`.
 ///
 /// Nothing here is specific to a predicate, a writer or an encoding. A client opts in:
 ///
