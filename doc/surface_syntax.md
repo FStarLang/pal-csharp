@@ -100,7 +100,6 @@ Both forms lower to the same thing. Mix them freely.
 | `IsPermutation(s, t)` | `s` is a rearrangement of `t` |
 | `SetAt(s, i, v)`, `Slice(s, i, j)` | ghost sequence update and subsequence |
 | `Splice(s, i, j, t)`, `Reverse(s)` | `s` with `[i, j)` replaced by `t`; `s` reversed |
-| `Ring(s, h, n)` | the `n` elements of a circular buffer `s` from `h`, wrapping once (`0 <= h <= s.Length`, `0 <= n <= s.Length`; else empty) |
 | `IndexOf(s, x)`, `IndexOf(s, x, i, n)` | first match of `x` in `s` (or in `[i, i+n)`), else `-1` |
 | `LastIndexOf(s, x)`, `LastIndexOf(s, x, index, count)` | last match, searching back from `index` over `count` elements |
 | `DefaultEquals(a, b)` | `EqualityComparer<T>.Default.Equals(a, b)` |
@@ -117,8 +116,6 @@ Both forms lower to the same thing. Mix them freely.
 | `ConvertAll(s, f)` | `s` mapped through the `Converter<T, TOutput>` `f` (R26.3) |
 | `Permutation(s, t)` | `t` is a rearrangement of `s`, by an explicit bijection (R26.7) |
 | `SortedRange(s0, s1, i, n, c)` | `s1` is `s0` with `[i, i+n)` sorted under `c ?? Comparer<T>.Default`: what `Array.Sort(a, i, n, c)` does (R26.7) |
-| `IsHeap(s, c)`, `HeapMin(s, x, c)` | `s` of `(element, priority)` pairs is a 4-ary min-heap under `c`; no node of `s` is below `x` (R26.10) |
-| `HeapUp`, `HeapDown`, `HeapUpStop`, `HeapDownStop`, `HeapMinChild` | sift-up/sift-down loop invariants and exit conditions (R26.10) |
 | `ReferenceEquals(a, b)` | `a` and `b` are the same reference; each is a class-typed parameter (or `@this`) or an enumerator's borrowing field (R28.3) |
 | `s.Length`, `s[i]` on a `Seq<T>` | length and indexing of a ghost sequence |
 | `Same(a, b)` | `a == b`, where C# refuses `==` — an unconstrained type parameter |
