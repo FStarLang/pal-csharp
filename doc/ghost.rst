@@ -186,8 +186,10 @@ reassign them.
 Ghost functions: lemmas that move ownership
 -------------------------------------------
 
-A lemma may also mention *ownership*: an ``SlProp`` clause, such as
-``Chain.Whole`` above. Such a lemma consumes the resources in its
+A lemma may also mention *ownership*: a clause of type ``SlProp``, such as
+``Chain.Whole`` above. ``SlProp`` is the C# name, in the ``PalLang``
+namespace, for Pulse's ``slprop``, and ``*`` on it translates to Pulse's
+``**``. Such a lemma consumes the resources in its
 ``[Requires]`` and produces those in its ``[Ensures]``. palcs emits it as a
 Pulse ``ghost fn`` rather than an F* lemma. It costs nothing at run time,
 yet it changes how the proof views memory. The list-walking loop uses one
