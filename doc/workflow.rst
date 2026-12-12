@@ -51,10 +51,19 @@ on failure:
 Proof diagnostics are mapped to C# locations and written to
 ``out/verification.txt``. Translation and toolchain failures are errors too;
 always check the process exit status, not merely whether a report exists.
-For a Make run, ``cache/*.checked.log`` contains each target's prover output.
-Run ``make -j8`` inside that audit directory to incrementally recheck edits;
-a new ``palcs`` invocation instead starts fresh. Keep source changes in the C#
-or hand-written helpers, not solely in generated audit files.
+For a Make run, ``cache/*.checked.log`` contains each target's prover output,
+``inputs/`` preserves the C# inputs, ``toolchain.json`` identifies the checked
+binaries, and ``targets.tsv`` records which proofs were rebuilt or reused.
+
+Repeated ``palcs make`` runs with the same ``-o`` are incremental: they reuse
+``out/work/``, retranslate the C# every time, and recheck only the proofs whose
+inputs changed. An unchanged successful build starts no F* or Z3 process.
+``palcs make --fresh`` forces a cold build, as do changes to the verifier,
+solver, or verification flags. ``palcs verify`` always starts cold. Each run
+still gets its own audit directory; delete old ones when you no longer need
+them. Keep source changes in the C# or hand-written helpers, not in generated
+audit files. From a parallel GNU Make recipe, call ``+palcs make ...`` without
+``-jN`` so that it shares the parent's job slots.
 
 To translate without proving, use:
 

@@ -20,7 +20,7 @@ for path in sorted((root / "pulse").glob("*.fst*")):
     explicit_trust = re.search(r"\bassume\b|\badmit\s*\(", path.read_text())
     if interface_only or explicit_trust:
         sources.append(path)
-sources.extend(root / "tools" / name for name in ("fstar-version.txt", "fstar-source.txt"))
+sources.extend(root / "tools" / name for name in ("fstar-version.txt", "fstar-source.txt", "fstar-linux-x64.sha256"))
 expected = "".join(
     f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.relative_to(root)}\n"
     for path in sorted(sources)

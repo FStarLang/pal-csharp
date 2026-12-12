@@ -15,7 +15,8 @@ C# provide evidence for specific fragments, not a proof of semantic preservation
 for every accepted program. The
 `soundness campaign <https://github.com/FStarLang/pal-csharp/blob/main/doc/soundness-campaign.md>`_
 is the current account of repairs, residual assumptions, and untested areas.
-The older ``SOUNDNESS_FINDINGS.md`` is historical, not a soundness certificate.
+The older soundness audit, ``doc/soundness-audit.md``, is historical, not a
+soundness certificate.
 
 Language and project boundary
 -----------------------------

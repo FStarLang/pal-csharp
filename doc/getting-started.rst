@@ -7,17 +7,13 @@ also needs GNU Make and a POSIX shell.
 
 .. note::
 
-   The packaged commands in this guide describe the workflow introduced by
-   `#48 <https://github.com/FStarLang/pal-csharp/pull/48>`_. Until it lands,
-   use its branch to build the packages. Publication to NuGet is separate:
-   the instructions below work with a local feed and do not assume packages
-   have been published.
+   The packages are not yet published to NuGet. Until they are, build them
+   from a checkout into a local feed, as below; nothing is published.
 
 Stage the packages
 ------------------
 
-From a checkout containing that change, create a local feed. These commands
-build packages; they do not publish anything:
+From a checkout, create a local feed:
 
 .. code-block:: bash
 
@@ -82,7 +78,7 @@ Restore the true contract afterwards.
 Toolchain and offline use
 ------------------------------------
 
-The package pins an F* release and the download's SHA-256. The workflow in #48
+The package pins an F* release and the download's SHA-256. The current package
 uses ``nightly-2026-12-10`` and bundled Z3 5.3.0. It caches the installation under
 ``$XDG_CACHE_HOME/palcs/toolchains`` (normally
 ``~/.cache/palcs/toolchains``). No OCaml switch or separate Z3 installation is
