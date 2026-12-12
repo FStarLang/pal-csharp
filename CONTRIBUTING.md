@@ -4,6 +4,26 @@ This file covers building the translator from source, the regression gate, edito
 setup, and CI. To use palcs on your own project, see the [README](README.md) and the
 [guide](doc/getting-started.rst).
 
+Contributions are most welcome: bug reports, new examples, documentation, and fixes or
+extensions to the translator and its support library.
+
+## Contributor License Agreement
+
+As for [F\*](https://github.com/FStarLang/FStar/blob/master/CONTRIBUTING.md), contributors
+to pal-csharp are required to sign a standard
+[Contributor License Agreement](https://cla.opensource.microsoft.com) (CLA) giving a
+non-exclusive license for their contribution to Microsoft. You only need to do this once.
+When you open your first pull request, a bot comments with instructions, and the
+`license/cla` check passes once the agreement is signed.
+
+## Pull requests
+
+Explain the rationale for a change in its commit messages or pull request. Add regression
+tests, positive and negative where it applies (see [`test/`](test) and
+[`test/diagnostics`](test/diagnostics)), and update the guide or
+[`doc/translation.md`](doc/translation.md) when behavior changes. `make test` must pass;
+CI runs the same gate.
+
 ## Build and test
 
 ```bash
@@ -92,5 +112,4 @@ reports a regression in minutes.
 
 ## Documentation
 
-When changing behavior, update the guide in `doc/` (see [`doc/README.md`](doc/README.md)
-to build it) and the relevant rule in [`doc/translation.md`](doc/translation.md).
+To build the guide in `doc/`, see [`doc/README.md`](doc/README.md).

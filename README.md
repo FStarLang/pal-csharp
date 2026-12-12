@@ -156,8 +156,9 @@ vanish at runtime, and pure specification functions are ordinary expression-bodi
 
 ## Contributing
 
-To build the translator from source, run the regression gate, or set up the editor, see
-[`CONTRIBUTING.md`](CONTRIBUTING.md).
+Contributions are most welcome. Contributors are required to sign a standard Contributor
+License Agreement, as for F\*. To sign it, to build the translator from source, to run
+the regression gate, or to set up the editor, see [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## License
 
