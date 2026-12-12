@@ -23,7 +23,7 @@ public static class ScalarFrames
     }
 
     [Ensures("Result == value")]
-    public static int Parameter(int value)
+    public static int PreservesByValueParameter(int value)
     {
         for (int i = 0; i < 3; i++)
         {
