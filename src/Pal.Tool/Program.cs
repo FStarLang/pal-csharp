@@ -26,10 +26,48 @@ public static class Program
 {
     public static int Main(string[] args)
     {
+        try { return Run(args); }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException
+            or System.ComponentModel.Win32Exception)
+        {
+            Console.Error.WriteLine($"palcs: {e.Message}");
+            return 1;
+        }
+    }
+
+    private static int Run(string[] args)
+    {
+        if (args is ["setup"])
+        {
+            Console.WriteLine(Toolchain.Resolve());
+            return 0;
+        }
+        if (args is ["setup", ..])
+        {
+            Usage();
+            return 2;
+        }
+        if (args is ["--print-pulse-dir"])
+        {
+            var pulseDirectory = Path.Combine(AppContext.BaseDirectory, "pulse");
+            if (!Directory.Exists(pulseDirectory))
+            {
+                Console.Error.WriteLine($"palcs: Pulse support library not found at {pulseDirectory}");
+                return 1;
+            }
+
+            Console.WriteLine(pulseDirectory);
+            return 0;
+        }
+
         var sources = new List<string>();
-        var output = ".";
+        var make = args is ["make", ..];
+        var fresh = false;
+        int? jobs = null;
+        var verify = make || args is ["verify", ..];
+        var output = verify ? "out" : ".";
         var report = args.Length > 0 && args[0] == "report";
-        if (report) args = [.. args.Skip(1)];
+        if (report || verify) args = args[1..];
         var printIr = false;
         var timePasses = false;
         var quiet = false;
@@ -41,6 +79,17 @@ public static class Program
         {
             switch (args[i])
             {
+                case "--fresh" when make: fresh = true; break;
+                case var option when make && option.StartsWith("-j", StringComparison.Ordinal):
+                    var count = option == "-j" && i + 1 < args.Length ? args[++i] : option[2..];
+                    if (jobs != null || !int.TryParse(count, System.Globalization.NumberStyles.None,
+                        System.Globalization.CultureInfo.InvariantCulture, out var n) || n < 1)
+                    {
+                        Console.Error.WriteLine("palcs make: specify -jN once, with a positive job count");
+                        return 2;
+                    }
+                    jobs = n;
+                    break;
                 case "-o" or "--output" when i + 1 < args.Length: output = args[++i]; break;
                 case "--print-ir": printIr = true; break;
                 case "--time-passes": timePasses = true; break;
@@ -72,6 +121,14 @@ public static class Program
 
         if (sources.Count == 0) { Usage(); return 2; }
 
+        int Emit(string directory) => Translate(sources, directory, nullable, preview,
+            allowUnsafe, quiet, printIr, timePasses);
+        return verify ? Verifier.Run(output, Emit, make, jobs, fresh, sources) : Emit(output);
+    }
+
+    private static int Translate(List<string> sources, string output, bool nullable, bool preview,
+        bool allowUnsafe, bool quiet, bool printIr, bool timePasses)
+    {
         var diagnostics = new DiagnosticBag();
         var watch = Stopwatch.StartNew();
 
@@ -258,6 +315,10 @@ public static class Program
 
           palcs [options] <file.cs>...
           palcs report -o DIR          < fstar --message_format json output
+          palcs --print-pulse-dir      print the bundled Pulse support library directory
+          palcs setup                  provision the pinned F*/Z3 toolchain
+          palcs verify [options] <file.cs>...   translate and prove; report in out/ by default
+          palcs make [--fresh] [-jN] [options] <file.cs>...   prove incrementally; --fresh discards cached proofs
 
         The second form maps F*'s messages about the generated Pulse back onto the C# they
         came from, writing `DIR/verification.txt` for an editor and printing them for a

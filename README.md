@@ -116,10 +116,109 @@ upstream paths beside their licence. [`samples/dotnet-runtime`](samples/dotnet-r
 dotnet/runtime, annotated directly. `make test` gates them too; `make -C samples` runs
 them alone.
 
-To translate and verify one program:
+To translate one program without running the prover:
 
 ```bash
 palcs -o out MyProgram.cs        # C# ─► Pulse
+```
+
+### Verify an external .NET project (Ubuntu x64 preview)
+
+Use the .NET 10 SDK. Before publication you can stage a local NuGet feed from this
+checkout (or use matching `.nupkg` files from a release). Neither command publishes:
+
+```bash
+dotnet pack src/Pal.Annotations -c Release -o /tmp/pal-feed \
+  -p:PackageId=FStarLang.PalCSharp.Annotations -p:PackageVersion=0.0.0-local.1
+dotnet pack src/Pal.Tool -c Release -o /tmp/pal-feed -p:PackageVersion=0.0.0-local.1
+```
+
+In a new directory **outside** this repository:
+
+```bash
+dotnet new classlib -f net10.0
+dotnet add package FStarLang.PalCSharp.Annotations --version 0.0.0-local.1 --source /tmp/pal-feed
+dotnet new tool-manifest
+dotnet tool install FStarLang.PalCSharp.Tool --local --version 0.0.0-local.1 --add-source /tmp/pal-feed
+```
+
+Create `Identity.cs`:
+
+```csharp
+using PalLang;
+
+public static class Example
+{
+    [Ensures("Result == x")]
+    public static int Identity(int x) => x;
+}
+```
+
+```bash
+dotnet build                       # ordinary C#; does not need F* or Z3
+dotnet palcs setup                 # optional prefetch; verify also does this on first use
+dotnet palcs verify Identity.cs    # translate, then check with F*
+```
+
+Now change the contract to `Result != x`. The project still builds, but `verify`
+exits nonzero and reports the failed proof at its C# source. It also writes
+`out/verification.txt` for the optional analyzer (`-o DIR` changes the output directory).
+Pass **all the C# source files** in the verified core explicitly; `verify` does not
+load a `.csproj`. It checks fresh generated modules and the bundled PAL support they
+depend on, including implementations behind imported interfaces. To inspect generated
+Pulse instead, use `dotnet palcs -o generated Identity.cs`; `--print-pulse-dir` locates
+the tool's support sources.
+
+`palcs verify` runs one F* check at a time and does not require Make. For parallel
+proofs, use `dotnet palcs make -j8 Identity.cs` (GNU Make and a POSIX shell).
+It translates the same inputs, writes a Makefile with one job per
+reachable module or interface, and runs `make -j8`. Both modes print each
+module as it starts and write the same C# diagnostics to `out/verification.txt`.
+When calling from a parallel GNU Make recipe, use `+palcs make ...` without
+`-jN` to share the parent's jobserver rather than starting a separate pool.
+
+Both commands print and retain a fresh audit directory, `out/runs/<run-id>/`,
+even on failure. Inspect `generated/` for the translated Pulse and source maps,
+`pulse/` for the bundled support sources, and `cache/` for the `.checked` files.
+The sequential verifier saves its graph as `deps`. In a `palcs make` run, the
+Makefile alone generates and includes `.depend`: `fstar.exe --dep full` starts
+at the translated modules and follows their imports into the support library. Run
+`make -j8` in that directory for an incremental rebuild: unchanged proofs are
+skipped; edits rebuild the affected `.checked` targets. Each target has a
+`cache/*.checked.log`.
+
+Repeated `palcs make` commands with the same `-o` reuse `out/work/`. C# is
+translated every time so diagnostics follow source edits; unchanged generated
+modules keep their timestamps. An unchanged successful build starts no F* or
+Z3 processes. `palcs make --fresh` forces a cold build; changes to the verifier
+or solver binary, verification flags, or removed modules also invalidate the
+cache. `palcs verify` always starts cold.
+
+Each Make run still receives a separate audit snapshot: `inputs/` preserves
+the C# inputs as text, `toolchain.json` identifies the checked binaries, and
+`targets.tsv` distinguishes rebuilt and reused proofs. `.depend.original` is
+the exact build graph; `.depend` points at the snapshot's own support sources
+for replay. Later runs do not overwrite earlier evidence. Archive or delete old
+audit directories when you no longer need them.
+
+The tool downloads `nightly-2026-12-10` from `FStarLang/fstar-nightly`, checks the
+pinned SHA-256, and reuses the installed binary and its bundled Z3 5.3.0 under
+`$XDG_CACHE_HOME/palcs/toolchains` (default `~/.cache/palcs/toolchains`). No F* source
+build, OCaml switch, or separate solver installation is required. For offline use,
+set `PALCS_FSTAR` to the preinstalled, matching `bin/fstar.exe`; a mismatched pin is
+an error, not a reason to fall back to another verifier.
+
+For CI, commit the project and the `dotnet-tools.json` manifest and configure the NuGet
+feed containing the staged packages (or the published versions once available).
+For example, after checkout and feed setup on an `ubuntu-latest` runner:
+
+```yaml
+- uses: actions/setup-dotnet@v4
+  with:
+    dotnet-version: '10.0.x'
+- run: dotnet tool restore
+- run: dotnet build
+- run: dotnet palcs verify Identity.cs
 ```
 
 The F\* version is pinned and used by both local builds and CI, so the two cannot drift.
