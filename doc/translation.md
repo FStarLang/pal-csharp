@@ -1629,6 +1629,13 @@ assignment analysis does not override the slot's read-only permission. This incl
 arrays and writable spans remain conservative: calling only fractional helpers does
 not itself infer that their contents are unchanged.
 
+Passing a primitive scalar by value is a read, not an assignment: a callee cannot
+change the caller's scalar variable. Such arguments, including read-only callback
+captures, keep their values just like other unassigned locals. Passing a variable by
+`ref` or `out`, or capturing it for writing, still counts as a possible assignment.
+Calls inside the guard and the `for` step follow the same rule as calls in the body.
+This does not frame the mutable contents of arrays or other owned resources.
+
 Without it, nothing connects the local's value before and after the loop. The
 insertion-sort probe found this the hard way: the outer loop's step `i = i + 1` could not
 be shown to decrease the measure, because the *inner* loop had existentially rebound `i`
