@@ -1660,10 +1660,8 @@ The emitter invokes the general-purpose ghost lemma `A.pts_to_len a #p` before
 the loop and, for arrays passed as array arguments (including callback captures) to calls
 in its guard, body or step, at each normal iteration exit. Calls inside expression
 preludes, such as an assignment in a condition, count too. If an array argument is not
-an owning array slot, a never-rebound local initialized from a known owner (or a chain
-of such locals) identifies that owner. Otherwise it may alias any in-scope writable
-array of the same type. The emitter carries those owners even if only the alias is named in the loop, and frames
-their lengths rather than their contents. It connects both the entry and current
+an owning array slot, it may alias any loop-carried array, so the emitter conservatively
+bridges all loop-carried arrays with mutable contents. It connects both the entry and current
 contents to the same immutable `A.length a`, proving the equality even after a helper
 returns arbitrary contents with no explicit length postcondition. Each tail branch
 establishes this fact before meeting the invariant; escape paths that re-enter the loop's
@@ -1671,6 +1669,13 @@ guard do likewise. Direct element updates already preserve sequence length and n
 back-edge lemma call. Arrays passed to calls in the guard also get the bridge after guard
 evaluation, including when it returns false and the body does not run. The lemma is proved
 by the support library, not assumed.
+
+If a loop calls a helper only through a local alias, the emitter does not infer which
+array the alias owns. `test/array_reverse/Reverse.cs` shows an explicit `SlProp`
+invariant over the alias: it owns some current contents whose length is the array's
+immutable length. The body-call case reestablishes that fact after the call; the
+guard-call case recovers it after the guard returns false. Neither case needs an
+invariant for a separate, untouched array.
 
 Like R5.12's array-field length fact, this is derived from the C# type, not an
 algorithm-specific invariant. Naming only the immutable array length avoids carrying an

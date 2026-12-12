@@ -630,9 +630,6 @@ public sealed record IrLocalDecl(IrLoc Loc, string Name, IrType Type, IrExpr? In
     /// </summary>
     public bool Immutable { get; init; }
 
-    /// <summary>A local array reference that keeps its initializer throughout its scope.</summary>
-    public bool StableArrayAlias { get; init; }
-
     /// <summary>
     /// R27.41. A borrowing struct held in a local: for each object it owns, the field that
     /// holds it, the local the object is held in, and its class.

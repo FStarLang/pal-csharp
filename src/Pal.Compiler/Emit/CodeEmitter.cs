@@ -2749,9 +2749,6 @@ public sealed class CodeEmitter(
         _slots[d.Name] = new Slot(d.Name, d.Type, SlotKind.Cell, cell)
         {
             NullableArray = nullableArray,
-            ArrayOwner = d.StableArrayAlias && d.Init is IrVar from && _slots.TryGetValue(from.Name, out var source)
-                ? source.Kind == SlotKind.Array ? source.Name : source.ArrayOwner
-                : null,
         };
         // R27.20. A region pointer declared without a value starts as `null`: C#'s definite
         // assignment makes every read see a value assigned since, which F* then proves non-null.
@@ -3404,44 +3401,17 @@ public sealed class CodeEmitter(
         return exprs.Any(e => e is IrRefArg { Operand: IrVar v } && v.Name == name);
     }
 
-    private ImmutableHashSet<string> CalledArrayOwners(IEnumerable<IrExpr> expressions)
-    {
-        var owners = ImmutableHashSet.CreateBuilder<string>();
-        var arguments = expressions.SelectMany(Check.Subexpressions).OfType<IrCall>()
-            .SelectMany(c => c.Args.Concat(c.Args.SelectMany(Check.Subexpressions)
-                .OfType<IrLambdaRef>().SelectMany(l => l.Captures)));
-        foreach (var arg in arguments.Where(a => a.Type is IrArrayType))
-        {
-            if (arg is IrVar v && _slots.TryGetValue(v.Name, out var slot))
-            {
-                if (slot.ArrayOwner is { } owner) _slots.TryGetValue(owner, out slot);
-                if (slot is { Kind: SlotKind.Array })
-                {
-                    if (slot.Fraction is null) owners.Add(slot.Name);
-                    continue;
-                }
-            }
-            owners.UnionWith(_slots.Values.Where(s => s is { Kind: SlotKind.Array, Fraction: null } &&
-                                                      s.Type == arg.Type).Select(s => s.Name));
-        }
-        return owners.ToImmutable();
-    }
-
     /// <summary>R5.6, R5.8, R5.8b, R5.9.</summary>
     private void While(IrWhile w, MethodPlan plan)
     {
-        // Resolve call effects before choosing the live resources: the owner need not
-        // occur by name at all when the loop hands a local alias to a callee.
-        var guardOwners = CalledArrayOwners([w.Cond]);
-        var calledOwners = guardOwners.Union(CalledArrayOwners(Check.Statements(w.Body)
-            .Concat(w.Step.SelectMany(Check.Statements)).SelectMany(Check.Expressions)));
-        // R5.12. An unfolded receiver is carried by its representation, not its folded invariant.
-        var live = w.Live.Union(calledOwners).OrderBy(n => n, StringComparer.Ordinal)
-            .Where(n => _slots.TryGetValue(n, out var s) && s.Owns)
+        // R5.12. The unfolded receiver is not among the ordinary live slots: inside R4.10's
+        // window it is a representation, not an object, and its folded invariant is exactly
+        // the thing that does not hold here.
+        var live = w.Live.Where(n => _slots.TryGetValue(n, out var s) && s.Owns)
             .Select(n => _slots[n])
             .Where(s => !_objects.Any(o => o.Name == s.Name))
             .ToImmutableArray();
-        var unassigned = w.Unassigned.ToImmutableHashSet().Except(calledOwners);
+        var unassigned = w.Unassigned.ToImmutableHashSet();
         // R4.9/R17.2. Calls cannot change a read-only array or span's contents,
         // even when Normalize conservatively marks the argument assigned.
         foreach (var slot in live)
@@ -3518,8 +3488,24 @@ public sealed class CodeEmitter(
         var repFixed = new List<(string Name, string Resource)>();
         // R5.8e. Mutable contents do not change an immutable array reference's length.
         var arrays = live.Where(s => s.Kind == SlotKind.Array && !unassigned.Contains(s.Name)).ToImmutableArray();
-        var calledArrays = arrays.Where(s => calledOwners.Contains(s.Name)).ToImmutableArray();
-        var guardArrays = arrays.Where(s => guardOwners.Contains(s.Name)).ToImmutableArray();
+        static IEnumerable<IrExpr> ArraysHanded(IEnumerable<IrExpr> expressions) =>
+            expressions.SelectMany(Check.Subexpressions).OfType<IrCall>()
+                .SelectMany(c => c.Args.Concat(c.Args.SelectMany(Check.Subexpressions)
+                    .OfType<IrLambdaRef>().SelectMany(l => l.Captures)))
+                .Where(a => a.Type is IrArrayType);
+        ImmutableArray<Slot> ArraysCalled(IEnumerable<IrExpr> expressions)
+        {
+            var handed = ArraysHanded(expressions).ToImmutableArray();
+            // A non-owning reference may alias any array the invariant owns.
+            if (handed.Any(a => a is not IrVar v ||
+                                !_slots.TryGetValue(v.Name, out var slot) || slot.Kind != SlotKind.Array))
+                return arrays;
+            var names = handed.OfType<IrVar>().Select(v => v.Name).ToImmutableHashSet();
+            return arrays.Where(s => names.Contains(s.Name)).ToImmutableArray();
+        }
+        var calledArrays = ArraysCalled(Check.Statements(w.Body).Concat(w.Step.SelectMany(Check.Statements))
+            .SelectMany(Check.Expressions).Append(w.Cond));
+        var guardArrays = ArraysCalled([w.Cond]);
         void Lengths()
         {
             foreach (var slot in calledArrays)

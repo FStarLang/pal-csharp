@@ -59,9 +59,6 @@ public sealed record EmittedModule(string Name, string Text)
 /// </summary>
 public sealed record Slot(string Name, IrType Type, SlotKind Kind, string Binder)
 {
-    /// <summary>For a stable array alias, the owning slot it was initialized from, if known.</summary>
-    public string? ArrayOwner { get; init; }
-
     /// <summary>
     /// The permission variable introduced by <c>[Frac("p")]</c>, if any. A slot that has
     /// one is read-only: it can be observed but not written, here or by a callee.

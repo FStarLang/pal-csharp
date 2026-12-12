@@ -700,11 +700,9 @@ public sealed class StmtLowerer(
                 _spec.Alias(symbol, aliased.Spec);
                 continue;
             }
-            var initializer = v.Initializer is null ? null : _code.ToDeclared(_code.Lower(v.Initializer.Value), type);
-            statements.Add(new IrLocalDecl(Locations.From(v), v.Identifier.ValueText, type, initializer)
+            statements.Add(new IrLocalDecl(Locations.From(v), v.Identifier.ValueText, type,
+                v.Initializer is null ? null : _code.ToDeclared(_code.Lower(v.Initializer.Value), type))
             {
-                StableArrayAlias = type is IrArrayType && initializer is IrVar &&
-                                   symbol is not null && NeverWritten(symbol, node.Parent ?? node),
                 Immutable = v.Initializer is not null && symbol is not null &&
                             type is IrPrim { Kind: PrimKind.Bool or PrimKind.String } or IrOptionType
                                 or IrUserSpecType or IrExnType &&

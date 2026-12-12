@@ -1,6 +1,23 @@
 using PalLang;
 
+[assembly: IncludePulse("ArrayFrame", """
+module ArrayFrame
+#lang-pulse
+open Pulse
+module A = Pulse.Lib.CSharp.Array.Base
+module Seq = FStar.Seq
+[@@pulse_unfold]
+let owned (a: A.array FStar.Int32.t) : slprop =
+  exists* s. A.pts_to a s ** pure (Seq.length s == A.length a)
+""")]
+
 namespace PalCSharp.Tests;
+
+public static class ArrayResources
+{
+    [SpecOp("ArrayFrame.owned")]
+    public static SlProp Owned(int[] a) => throw new System.InvalidOperationException();
+}
 
 /// <summary>
 /// In-place array writes with a quantified postcondition. The postcondition is the
@@ -129,27 +146,57 @@ public static class Arrays
 
     [Requires("a.Length > 0")]
     [Ensures("Contents(a).Length == Old(Contents(a)).Length")]
-    [Ensures("Contents(other) == Old(Contents(other))")]
-    public static void CallThroughAlias(int[] a, int[] other)
+    public static void CallThroughAlias(int[] a)
     {
         int[] alias = a;
         for (int i = 0; i < 2; i++)
         {
             Pal.Invariant(0 <= i && i <= 2);
+            a[0] = 1;
             Touch(alias);
         }
     }
 
     [Requires("a.Length > 0")]
     [Ensures("Contents(a).Length == Old(Contents(a)).Length")]
-    public static void CallThroughAliasInGuard(int[] a, int[] other)
+    public static void CallThroughAliasInGuard(int[] a)
     {
-        int[] alias = other;
-        alias = a;
+        int[] alias = a;
         while (TouchCondition(alias))
         {
             Pal.Decreases(0);
+            a[0] = 1;
         }
+    }
+
+    [Requires("a.Length > 0")]
+    [Ensures("Contents(a).Length == Old(Contents(a)).Length")]
+    [Ensures("Contents(other) == Old(Contents(other))")]
+    public static void ExplicitAliasFrame(int[] a, int[] other)
+    {
+        int[] alias = a;
+        Pal.GhostStmt("A.pts_to_len $&(a)");
+        for (int i = 0; i < 2; i++)
+        {
+            Pal.Invariant(0 <= i && i <= 2);
+            Pal.Invariant(ArrayResources.Owned(alias));
+            Touch(alias);
+            Pal.GhostStmt("A.pts_to_len $(alias)");
+        }
+    }
+
+    [Requires("a.Length > 0")]
+    [Ensures("Contents(a).Length == Old(Contents(a)).Length")]
+    public static void ExplicitAliasFrameInGuard(int[] a)
+    {
+        int[] alias = a;
+        Pal.GhostStmt("A.pts_to_len $&(a)");
+        while (TouchCondition(alias))
+        {
+            Pal.Decreases(0);
+            Pal.Invariant(ArrayResources.Owned(alias));
+        }
+        Pal.GhostStmt("A.pts_to_len $(alias)");
     }
 
     [Requires("n >= 0")]
