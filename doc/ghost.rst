@@ -136,8 +136,8 @@ The F* side is an ordinary lemma in ``PetStoreModel.fst``, proved there by
 whatever means suit it: induction, library lemmas, or calculation. C# code
 calls ``ModelLemmas.StockLeReceived(d, p)``. Because the F* module is a real
 file, your editor and F*'s interactive mode can check it while you work on
-it. :doc:`worked-petstore` describes this way of extending palcs at
-length.
+it. :doc:`extending` describes the other ways to bring F* and Pulse
+definitions into C#.
 
 Ghost parameters and ghost values
 ---------------------------------

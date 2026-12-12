@@ -65,8 +65,9 @@ The layers divide the work as follows.
 
 The design also shows how to *extend* palcs. palcs has no built-in notion of
 a database, a lock, or history. The example defines them in ordinary F* and
-Pulse and exposes them to C# through a handful of attributes. The section
-:ref:`petstore-extending` explains the pattern.
+Pulse and exposes them to C# with the attributes introduced in
+:doc:`extending`. The section :ref:`petstore-extending` shows how ``Db.cs``
+uses them.
 
 Find and check the sources
 ---------------------------
@@ -264,11 +265,10 @@ the credit is always available when the lock is released.
 Extending palcs with F* and Pulse libraries
 -------------------------------------------
 
+This section applies the pattern from :doc:`extending` at application scale.
 Everything the C# code knows about the store reaches it through ``Db.cs``.
 That file contains no proofs; it gives F* and Pulse definitions C# names and
-types, using the same few attributes for each kind of definition. The same
-pattern works for any library you write in F* or Pulse: a protocol, a
-resource, or a domain model.
+types, using the same few attributes for each kind of definition.
 
 **Include the modules.** Assembly attributes add F* files to the translation,
 and ``[TranslateAnnotatedOnly]`` keeps the unannotated runtime code, such as
@@ -321,12 +321,11 @@ body to behave like the Pulse function at run time. Each such binder
 produces a ``PALCS0904`` warning, so the trusted surface is listed in every
 build.
 
-The repository's tests contain small versions of each step:
-``test/user_spec_type/SpecAssoc.cs`` declares an F* type and its operations,
-and ``test/implements_binder/ImplementsBinder.cs`` binds one C# method to one
-Pulse function. Begin with these when you write your own library. Keep the
-F* side in a ``.fst`` file, where it can be developed interactively, and
-keep the C# face thin.
+Compared with the small examples in :doc:`extending`, the pet store adds two
+things. Its F* model includes concurrency: a lock and a monotonic ghost
+history, which C# sees only through the ``Db.Live``, ``Db.Open``, and
+``Db.Witnessed`` predicates. And it has many binders, each one SQL statement,
+all checked against the same Pulse model.
 
 Run the application and audit it
 ---------------------------------

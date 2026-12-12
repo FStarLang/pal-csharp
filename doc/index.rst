@@ -32,6 +32,7 @@ values and proof helpers are not runtime APIs.
    arrays
    objects
    ghost
+   extending
    workflow
    limitations
 
