@@ -168,7 +168,9 @@ in Lean:
 ``canon`` decides equality up to those laws; it does not close goals. ``x @ y == y @ x``
 is rejected, because append is not commutative, and so is an equation that needs a law
 it was not given. It does not handle laws with premises, laws that change the element
-type, or equations between literals such as ``['a'] @ ['b'] == ['a'; 'b']``.
+type, or equations between literals such as ``['a'] @ ['b'] == ['a'; 'b']``. The
+`design notes <https://github.com/FStarLang/pal-csharp/blob/main/doc/list-canon.md>`_
+explain why it is built this way and what it depends on in F*.
 
 ``Pulse.Lib.CSharp.ListReshape.reshape`` applies it to the content of a resource, in a
 ghost statement. It takes any function from the list to an ``slprop``, the names to give
