@@ -126,7 +126,7 @@ value. The proof is therefore not written here but in palcs's support
 library, ``pulse/Pulse.Lib.CSharp.Seq.fst``:
 
 .. literalinclude:: ../pulse/Pulse.Lib.CSharp.Seq.fst
-   :language: text
+   :language: fstar
    :start-at: let upd_shift_is_permutation
    :end-at: Seq.lemma_swap_permutes (Seq.upd s (j + 1) x) j (j + 1)
 

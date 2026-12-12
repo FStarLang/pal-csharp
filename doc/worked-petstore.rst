@@ -137,7 +137,7 @@ cart, together with accepted orders and the next id. Its conservation condition
 is:
 
 .. literalinclude:: ../demo/petstore/Verified/PetStoreModel.fst
-   :language: text
+   :language: fstar
    :start-at: let conserved_at
    :end-before: (* Carts hold
 
@@ -150,7 +150,7 @@ shows each transition preserves the invariant, then lifts that result to
 ``evolves``. Consequently:
 
 .. literalinclude:: ../demo/petstore/Verified/PetStoreModel.fst
-   :language: text
+   :language: fstar
    :start-at: let no_oversell
    :end-at: assert (conserved_at d1 p)
 
@@ -250,7 +250,7 @@ the lock's invariant and acquired token. Credits can only be bought with
 So the model buys the credit at the same point that it acquires the lock:
 
 .. literalinclude:: ../demo/petstore/Verified/PetStoreDb.fst
-   :language: fstar
+   :language: pulse
    :lines: 118-125
 
 The single trusted ``acquire`` that ``begin_tx`` calls has exactly this
