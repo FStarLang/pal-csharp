@@ -197,11 +197,12 @@ the whole remainder, ``Open`` exposes the next cell's fields, and
 
 .. literalinclude:: ../test/list_cursor/Cell.cs
    :language: csharp
-   :start-at: [PulseBody("CellSeg.seg_advance
-   :end-at: Cell<T>? next, SpecInt i, Ghost<SpecList<T>> xs) { }
+   :lines: 188-197
    :dedent: 4
 
-Each ``[PulseBody]`` names a ``ghost fn`` in ``CellSeg.fst``. That file
+Like every lemma, a ghost function is ``[Conditional("PAL")]``, so C# drops
+its calls from ordinary builds. Each ``[PulseBody]`` names a ``ghost fn`` in
+``CellSeg.fst``. That file
 defines a list-segment predicate and proves each step in Pulse. The loop
 itself is plain C# plus lemma calls:
 
