@@ -20,6 +20,9 @@ Use the same `SPHINXBUILD` override if Sphinx is not on your `PATH`.
 `make -C doc pdf` produces `doc/_build/latex/pal-csharp.pdf` and additionally
 requires a LaTeX installation with Sphinx's dependencies and `latexmk`.
 `make -C doc latex` generates the LaTeX sources without compiling them.
+`make -C doc website` produces `doc/_build/website`, the HTML laid out for
+fstar-lang.org (`_static` renamed to `static`, as for the F* book); copy it to the
+website's `pal-cs/` directory.
 
 Keep the guide practical: explain a small example and its proof obligations before
 listing related features. Prefer `literalinclude` excerpts from existing `test/`

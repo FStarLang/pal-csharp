@@ -3,7 +3,8 @@ Installing and running palcs
 
 To try palcs without installing anything, open the repository in
 `GitHub Codespaces <https://codespaces.new/FStarLang/pal-csharp>`_; the
-README's "Try it in a codespace" section walks through a first proof.
+`README <https://github.com/FStarLang/pal-csharp#try-it-in-a-codespace>`_
+walks through a first proof.
 
 To install it, use the **.NET 10 SDK**. The packaged verification workflow automatically
 installs F*/Pulse and its bundled solver on **Ubuntu x64**; parallel checking
