@@ -73,6 +73,30 @@ Larger verified code:
 **Not supported** (among others): C# interfaces, constrained generics, general iterators,
 `async`, and general concurrency. See [Limitations and trust](doc/limitations.rst).
 
+## Try it in a codespace
+
+[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/FStarLang/pal-csharp)
+
+The quickest way to try palcs needs only a browser. Creating a codespace builds `palcs`
+from this checkout, installs the pinned F\* release with its bundled Z3, and verifies the
+[Adler-32 example](examples/adler32) before the editor opens, so allow a few minutes. It
+needs no local .NET SDK and no NuGet package. The same container works locally with
+**Dev Containers: Reopen in Container** in VS Code, on x86-64.
+
+`palcs` is on the `PATH` in the container terminal:
+
+```bash
+cd examples/adler32
+palcs make -j2 Adler32.cs Adler32Variant.cs
+```
+
+This first run reuses the proofs from setup and finishes in seconds. Now break a proof:
+in `Adler32.Update`, change the loop invariant `s1 < BASE && s2 < BASE` to `s1 > BASE && s2 < BASE`
+and rerun the command. It exits with an error, reported at the C# source as
+`Adler32.cs(line,col): error PALCS0600: ...`. With the C# extension installed in the
+codespace, the same failure also appears in the editor. Undo the edit and rerun to see it
+verify again. Then try your own contracts, or follow the [guide](doc/index.rst).
+
 ## Install and use
 
 You need the **.NET 10 SDK**. Automatic toolchain provisioning supports **Ubuntu x64**.
