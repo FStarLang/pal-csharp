@@ -1629,6 +1629,13 @@ assignment analysis does not override the slot's read-only permission. This incl
 arrays and writable spans remain conservative: calling only fractional helpers does
 not itself infer that their contents are unchanged.
 
+Passing a primitive scalar by value is a read, not an assignment: a callee cannot
+change the caller's scalar variable. Such arguments, including read-only callback
+captures, keep their values just like other unassigned locals. Passing a variable by
+`ref` or `out`, or capturing it for writing, still counts as a possible assignment.
+Calls inside the guard and the `for` step follow the same rule as calls in the body.
+This does not frame the mutable contents of arrays or other owned resources.
+
 Without it, nothing connects the local's value before and after the loop. The
 insertion-sort probe found this the hard way: the outer loop's step `i = i + 1` could not
 be shown to decrease the measure, because the *inner* loop had existentially rebound `i`
@@ -1639,6 +1646,44 @@ For an **object**, "assigned" is R4.11c's question, not `Assigned`'s: a loop tha
 level up, as the defect R4.11c describes — a loop that dispatches a reader on a shape it
 was handed must still be able to return that shape to its caller with the model the caller
 named.
+
+**R5.8e (length of a loop-carried array).** An ordinary array whose contents the loop
+may change still has the same length: R3.3 makes length a property of the array reference,
+not of its mutable elements. For each live array owned through `A.pts_to` whose contents
+the loop may change and whose reference is an immutable binder, the emitter adds
+`Seq.length s == A.length a` to the invariant's pure facts. The contents `s` remain
+existential when the loop may write them.
+This applies to array parameters and freshly allocated array locals, including arrays
+passed to helpers; it does not assert that their contents are unchanged.
+
+The emitter invokes the general-purpose ghost lemma `A.pts_to_len a #p` before
+the loop and, for arrays passed as array arguments (including callback captures) to calls
+in its guard, body or step, at each normal iteration exit. Calls inside expression
+preludes, such as an assignment in a condition, count too. If an array argument is not
+an owning array slot, it may alias any loop-carried array, so the emitter conservatively
+bridges all loop-carried arrays with mutable contents. It connects both the entry and current
+contents to the same immutable `A.length a`, proving the equality even after a helper
+returns arbitrary contents with no explicit length postcondition. Each tail branch
+establishes this fact before meeting the invariant; escape paths that re-enter the loop's
+guard do likewise. Direct element updates already preserve sequence length and need no
+back-edge lemma call. Arrays passed to calls in the guard also get the bridge after guard
+evaluation, including when it returns false and the body does not run. The lemma is proved
+by the support library, not assumed.
+
+If a loop calls a helper only through a local alias, the emitter does not infer which
+array the alias owns. `test/array_reverse/Reverse.cs` shows an explicit `SlProp`
+invariant over the alias: it owns some current contents whose length is the array's
+immutable length. The body-call case reestablishes that fact after the call; the
+guard-call case recovers it after the guard returns false. Neither case needs an
+invariant for a separate, untouched array.
+
+Like R5.12's array-field length fact, this is derived from the C# type, not an
+algorithm-specific invariant. Naming only the immutable array length avoids carrying an
+unneeded snapshot of the entire entry sequence; nested and successive loops use the same
+reference's length. A cell holding an array reference is not an array ownership slot and
+gets no such fact: rebinding a reference can select an array of a different length.
+Mutable collection counts are likewise not
+covered. Array fields continue to follow R5.12's separate reference-stability rule.
 
 **R5.8c (an invariant that owns).** A `Pal.Invariant` clause is sorted by exactly the test
 R12.2 applies to a contract: a clause of type `SlProp` is a **resource** and joins the
