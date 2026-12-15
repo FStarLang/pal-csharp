@@ -1868,10 +1868,12 @@ public sealed partial class ExprLowerer(SemanticModel model, WellKnown known, Di
             };
         // R24.16. C# indexes an array by any integer type; the element is the one at that
         // value, so a `uint` index is the `int` it equals, which the bounds check shows.
+        // The conversion is exact, not a cast: `a[2^32]` throws rather than reading `a[0]`
+        // (issue #58), so the index must be shown to fit before it is narrowed.
         if (receiverType is IArrayTypeSymbol &&
             model.GetTypeInfo(node.ArgumentList.Arguments[0].Expression).Type?.SpecialType is
                 SpecialType.System_UInt32 or SpecialType.System_Int64 or SpecialType.System_UInt64 or SpecialType.System_IntPtr or SpecialType.System_UIntPtr)
-            index = new IrConvert(loc, IrPrim.Int, index) { Type = IrPrim.Int };
+            index = new IrConvert(loc, IrPrim.Int, index) { Type = IrPrim.Int, Exact = true };
         return new IrElement(loc, receiver, index);
     }
 

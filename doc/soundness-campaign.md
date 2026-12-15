@@ -65,6 +65,7 @@ claimed result:
 | `checked((byte)x)` at `x == 256` | returns 0 | throws `OverflowException` |
 | `Debug.Assert(++x == 1)` at `x == 0` | final `x == 1` | Release erases the call and its arguments; `x == 0` |
 | `(int)((double)x * 0.5)` versus `* 0.75` | results are equal for every `x` | at 4 the results are 2 and 3 |
+| `a[i]` with `long i == 2^32`, `a.Length >= 1` (issue #58) | reads `a[0]` | throws `IndexOutOfRangeException` |
 
 The Boolean counterexample was also extracted to OCaml and executed: the
 translated program returned true where the original returned false.
@@ -91,6 +92,9 @@ including their arguments, matching Release C# without `DEBUG`; `Pal.Assert`
 remains the explicit checked assertion. An initial refusal of effectful debug
 conditions was replaced by faithful erasure when integration exposed calls to
 ordinary getters inside existing debug assertions.
+A `long`/`ulong`/`uint` array index is passed at its own type to accessors whose
+precondition is the bounds check on its value (R24.16); previously it was narrowed by
+the modular cast, and the bounds check was discharged on the truncated value.
 The original false contracts are retained as diagnostic/proof-refusal tests.
 The scaling model still specifies only bounds, not executable floating arithmetic.
 

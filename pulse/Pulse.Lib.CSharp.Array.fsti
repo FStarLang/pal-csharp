@@ -30,6 +30,9 @@ open Pulse.Lib.CSharp.Array.Base
 
 module A = Pulse.Lib.CSharp.Array.Base
 module I32 = FStar.Int32
+module I64 = FStar.Int64
+module U32 = FStar.UInt32
+module U64 = FStar.UInt64
 module SZ = FStar.SizeT
 module Seq = FStar.Seq
 module CS = Pulse.Lib.CSharp.Seq
@@ -81,6 +84,46 @@ fn write (#t: Type0) (a: array t) (i: I32.t) (x: t)
          (#s: Ghost.erased (Seq.seq t) { I32.v i >= 0 /\ I32.v i < Seq.length s })
   requires A.pts_to a s
   ensures  A.pts_to a (Seq.upd s (I32.v i) x)
+
+/// `a[i]` and `a[i] = x` at a `long`, `ulong` or `uint` index (R24.16). C# indexes by
+/// the index's value, so the obligation is the same bounds check as at an `int` index,
+/// stated at the index's own type: `a[2^32]` throws rather than reading `a[0]`. That the
+/// index then fits in an `int` follows from the array's length bound, inside these.
+fn read_i64 (#t: Type0) (a: array t) (i: I64.t)
+        (#p: perm)
+        (#s: Ghost.erased (Seq.seq t) { I64.v i >= 0 /\ I64.v i < Seq.length s })
+  preserves A.pts_to a #p s
+  returns  x : t
+  ensures  rewrites_to x (Seq.index s (I64.v i))
+
+fn write_i64 (#t: Type0) (a: array t) (i: I64.t) (x: t)
+         (#s: Ghost.erased (Seq.seq t) { I64.v i >= 0 /\ I64.v i < Seq.length s })
+  requires A.pts_to a s
+  ensures  A.pts_to a (Seq.upd s (I64.v i) x)
+
+fn read_u64 (#t: Type0) (a: array t) (i: U64.t)
+        (#p: perm)
+        (#s: Ghost.erased (Seq.seq t) { U64.v i < Seq.length s })
+  preserves A.pts_to a #p s
+  returns  x : t
+  ensures  rewrites_to x (Seq.index s (U64.v i))
+
+fn write_u64 (#t: Type0) (a: array t) (i: U64.t) (x: t)
+         (#s: Ghost.erased (Seq.seq t) { U64.v i < Seq.length s })
+  requires A.pts_to a s
+  ensures  A.pts_to a (Seq.upd s (U64.v i) x)
+
+fn read_u32 (#t: Type0) (a: array t) (i: U32.t)
+        (#p: perm)
+        (#s: Ghost.erased (Seq.seq t) { U32.v i < Seq.length s })
+  preserves A.pts_to a #p s
+  returns  x : t
+  ensures  rewrites_to x (Seq.index s (U32.v i))
+
+fn write_u32 (#t: Type0) (a: array t) (i: U32.t) (x: t)
+         (#s: Ghost.erased (Seq.seq t) { U32.v i < Seq.length s })
+  requires A.pts_to a s
+  ensures  A.pts_to a (Seq.upd s (U32.v i) x)
 
 /// `new T[n]`, which the CLR zero-fills with `default(T)`.
 ///

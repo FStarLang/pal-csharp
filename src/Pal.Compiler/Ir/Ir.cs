@@ -516,7 +516,17 @@ public sealed record IrLambdaInfo(string Trace, string Node, IrCallback Callback
 }
 
 /// <summary>An explicit numeric conversion, <c>(long)e</c>.</summary>
-public sealed record IrConvert(IrLoc Loc, IrType Target, IrExpr Operand) : IrExpr(Loc);
+public sealed record IrConvert(IrLoc Loc, IrType Target, IrExpr Operand) : IrExpr(Loc)
+{
+    /// <summary>
+    /// R24.16. The conversion is not the user's cast but the frontend's, and the source
+    /// operation it stands for does not truncate: a <c>long</c> array index is the value
+    /// it is. In code the access takes the index at its own type (<c>read_i64</c> and its
+    /// siblings), whose precondition is the bounds check; in a specification the conversion
+    /// is the identity on mathematical values.
+    /// </summary>
+    public bool Exact { get; init; }
+}
 
 /// <summary>
 /// An expression whose evaluation performs an effect first (R13.3): <c>Prelude</c> runs,

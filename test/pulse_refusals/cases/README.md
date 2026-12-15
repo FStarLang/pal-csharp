@@ -14,7 +14,7 @@ because a rule about what a separation logic can prove belongs in the separation
 rule 3 says the emitter never invents a proof step; these are the same rule pointed the
 other way, and they are the evidence that the checker does its half.
 
-Four are **counter-tests**: the exact program that verified before a soundness bug was
+Six are **counter-tests**: the exact program that verified before a soundness bug was
 fixed. They are marked below, and they are the reason a fix cannot silently regress —
 each one is a false theorem that `palcs` once proved.
 
@@ -23,6 +23,8 @@ each one is a false theorem that `palcs` once proved.
 | Case | The obligation |
 |---|---|
 | `IndexInBounds` | An array index is below the length. |
+| `LongIndexTruncated` † | A `long` array index is below the length, not its low 32 bits. |
+| `LongRefIndexTruncated` † | A `long` index bound by a `ref` local fits in `int` exactly. |
 | `SumOverflows` | A machine-integer sum is representable at its width. |
 | `DivisorNonZero` | A divisor is non-zero, and the quotient representable. |
 | `FloorDivContract` † | A specification's `/` is C#'s truncating division, not F*'s floor. |
@@ -82,8 +84,8 @@ invariant would make this case verify.
 | `ListModelWrong` | The §10 inductive model refuses a false claim too. |
 | `GenericModelWrong` | So does §15's, at the class's type binders. |
 
-† Counter-test: this program verified before the bug named in `doc/soundness-audit.md` was
-fixed.
+† Counter-test: this program verified before the bug named in `doc/soundness-audit.md` (or,
+for `LongIndexTruncated` and `LongRefIndexTruncated`, issue #58) was fixed.
 
 ## Writing a case
 

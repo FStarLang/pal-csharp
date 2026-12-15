@@ -6685,9 +6685,15 @@ When `System.Type` has an R21.5 binding (the hashing harness binds it), `typeof(
 ### R24.16 Unsigned indices and counters
 
 An array index of type `uint`, `long`, `ulong`, `nint` or `nuint` is converted to `int`
-(`(uint)h % (uint)len` is an index below `len`, so the conversion is exact). The proof
-obligation is that the value fits, and F* warns that `uint32_to_int32` is deprecated
-(PALCS0601). The `1` in `x++`/`x--` has `x`'s type, so a `uint` counter adds `1ul`.
+(`(uint)h % (uint)len` is an index below `len`, so the conversion is exact). Unlike a
+user's cast (R13.1) the conversion does not truncate: `a[i]` at `i == 2^32` throws rather
+than reading `a[0]`. So the access is `read_i64`/`write_i64` (or `_u64`, `_u32`) of
+`Pulse.Lib.CSharp.Array`, whose precondition is the bounds check at the index's own type,
+and a specification reads the index at its own value. Where the index must be held as an
+`int` (a `ref` local's index, R24.8), it is narrowed by `int64_to_index` (or
+`uint64_to_index`, `uint32_to_index`) of `Pulse.Lib.CSharp.Casts`, whose precondition is
+that the value is below 2^31. The `1` in `x++`/`x--` has `x`'s type, so a `uint` counter
+adds `1ul`.
 
 ### R24.17 Specification functions defined in F*
 

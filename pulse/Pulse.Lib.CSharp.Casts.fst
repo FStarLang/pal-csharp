@@ -12,6 +12,12 @@ let int32_to_sizet (x: I32.t) =
 let sizet_to_int32 (x: SZ.t) =
   C.uint32_to_int32 (SZ.sizet_to_uint32 x)
 
+let int64_to_index (x: FStar.Int64.t) = C.int64_to_int32 x
+
+let uint64_to_index (x: FStar.UInt64.t) = C.uint64_to_int32 x
+
+let uint32_to_index (x: FStar.UInt32.t) = C.uint32_to_int32 x
+
 let int_logand_as_uint (a b: FStar.Int.int_t 32)
   : Lemma (FStar.Int.logand a b ==
            FStar.Int.from_uint (FStar.UInt.logand (FStar.Int.to_uint a) (FStar.Int.to_uint b)))

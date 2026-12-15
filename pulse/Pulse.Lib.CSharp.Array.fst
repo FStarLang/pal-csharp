@@ -10,6 +10,9 @@ open Pulse.Lib.CSharp.Array.Base
 
 module A = Pulse.Lib.CSharp.Array.Base
 module I32 = FStar.Int32
+module I64 = FStar.Int64
+module U32 = FStar.UInt32
+module U64 = FStar.UInt64
 module SZ = FStar.SizeT
 module Seq = FStar.Seq
 module R = Pulse.Lib.Reference
@@ -57,6 +60,66 @@ fn write (#t: Type0) (a: array t) (i: I32.t) (x: t)
   ensures  A.pts_to a (Seq.upd s (I32.v i) x)
 {
   (a.(idx i) <- x)
+}
+
+fn read_i64 (#t: Type0) (a: array t) (i: I64.t)
+        (#p: perm)
+        (#s: Ghost.erased (Seq.seq t) { I64.v i >= 0 /\ I64.v i < Seq.length s })
+  preserves A.pts_to a #p s
+  returns  x : t
+  ensures  rewrites_to x (Seq.index s (I64.v i))
+{
+  A.pts_to_len a;
+  read a (int64_to_index i)
+}
+
+fn write_i64 (#t: Type0) (a: array t) (i: I64.t) (x: t)
+         (#s: Ghost.erased (Seq.seq t) { I64.v i >= 0 /\ I64.v i < Seq.length s })
+  requires A.pts_to a s
+  ensures  A.pts_to a (Seq.upd s (I64.v i) x)
+{
+  A.pts_to_len a;
+  write a (int64_to_index i) x
+}
+
+fn read_u64 (#t: Type0) (a: array t) (i: U64.t)
+        (#p: perm)
+        (#s: Ghost.erased (Seq.seq t) { U64.v i < Seq.length s })
+  preserves A.pts_to a #p s
+  returns  x : t
+  ensures  rewrites_to x (Seq.index s (U64.v i))
+{
+  A.pts_to_len a;
+  read a (uint64_to_index i)
+}
+
+fn write_u64 (#t: Type0) (a: array t) (i: U64.t) (x: t)
+         (#s: Ghost.erased (Seq.seq t) { U64.v i < Seq.length s })
+  requires A.pts_to a s
+  ensures  A.pts_to a (Seq.upd s (U64.v i) x)
+{
+  A.pts_to_len a;
+  write a (uint64_to_index i) x
+}
+
+fn read_u32 (#t: Type0) (a: array t) (i: U32.t)
+        (#p: perm)
+        (#s: Ghost.erased (Seq.seq t) { U32.v i < Seq.length s })
+  preserves A.pts_to a #p s
+  returns  x : t
+  ensures  rewrites_to x (Seq.index s (U32.v i))
+{
+  A.pts_to_len a;
+  read a (uint32_to_index i)
+}
+
+fn write_u32 (#t: Type0) (a: array t) (i: U32.t) (x: t)
+         (#s: Ghost.erased (Seq.seq t) { U32.v i < Seq.length s })
+  requires A.pts_to a s
+  ensures  A.pts_to a (Seq.upd s (U32.v i) x)
+{
+  A.pts_to_len a;
+  write a (uint32_to_index i) x
 }
 
 fn alloc (#t: Type0) (n: I32.t { I32.v n >= 0 }) (init: t)
