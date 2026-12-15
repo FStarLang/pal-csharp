@@ -1478,6 +1478,7 @@ namespace System.Collections.Generic
                     }
                     break;
                 default:
+                    Pal.Assert(Pal.InlinePulse("FStar.Int.size (I32.v $(startIndex) + I32.v $(endIndex)) 32"));
                     int midpt = ((startIndex + endIndex) / 2);
                     Pal.Assert(2 * midpt <= startIndex + endIndex && startIndex + endIndex <= 2 * midpt + 1);
                     Pal.Assert(startIndex + 1 <= midpt && midpt + 1 < endIndex);
