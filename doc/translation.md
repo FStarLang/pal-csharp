@@ -1670,6 +1670,13 @@ back-edge lemma call. Arrays passed to calls in the guard also get the bridge af
 evaluation, including when it returns false and the body does not run. The lemma is proved
 by the support library, not assumed.
 
+If a loop calls a helper only through a local alias, the emitter does not infer which
+array the alias owns. `test/array_reverse/Reverse.cs` shows an explicit `SlProp`
+invariant over the alias: it owns some current contents whose length is the array's
+immutable length. The body-call case reestablishes that fact after the call; the
+guard-call case recovers it after the guard returns false. Neither case needs an
+invariant for a separate, untouched array.
+
 Like R5.12's array-field length fact, this is derived from the C# type, not an
 algorithm-specific invariant. Naming only the immutable array length avoids carrying an
 unneeded snapshot of the entire entry sequence; nested and successive loops use the same
