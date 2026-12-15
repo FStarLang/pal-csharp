@@ -20,6 +20,20 @@ val sizet_to_int32 (x: SZ.t) : Pure I32.t
   (requires SZ.v x < pow2 31)
   (ensures fun y -> I32.v y == SZ.v x)
 
+/// R24.16. A `long`, `ulong` or `uint` array index narrowed to the `int` it equals.
+/// Exact rather than modular: the caller shows the value is an index first.
+val int64_to_index (x: FStar.Int64.t) : Pure I32.t
+  (requires 0 <= FStar.Int64.v x /\ FStar.Int64.v x < pow2 31)
+  (ensures fun y -> I32.v y == FStar.Int64.v x)
+
+val uint64_to_index (x: FStar.UInt64.t) : Pure I32.t
+  (requires FStar.UInt64.v x < pow2 31)
+  (ensures fun y -> I32.v y == FStar.UInt64.v x)
+
+val uint32_to_index (x: FStar.UInt32.t) : Pure I32.t
+  (requires FStar.UInt32.v x < pow2 31)
+  (ensures fun y -> I32.v y == FStar.UInt32.v x)
+
 /// The canonical index bridge. Every C# subscript `a[i]` translates to a Pulse
 /// access at `idx i`, and the emitter emits the obligation `0 <= i` alongside.
 unfold

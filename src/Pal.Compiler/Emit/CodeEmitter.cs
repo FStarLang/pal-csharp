@@ -2885,10 +2885,10 @@ public sealed class CodeEmitter(
                 // C# evaluates the target's index before the right-hand side, so the
                 // lifted bindings must appear in that order.
                 var array = Expr(el.Array);
-                var index = Expr(el.Index);
+                var (index, suffix) = ElementIndex(el);
                 var value = Expr(a.Value);
                 WithArrays([(el.Array, array)], () =>
-                    Line($"{(IsSpan(el.Array) ? "Span." : "")}write {array} {index} {value};"));
+                    Line($"{(IsSpan(el.Array) ? "Span." : "")}write{suffix} {array} {index} {value};"));
                 return;
             }
 
@@ -3013,13 +3013,13 @@ public sealed class CodeEmitter(
             {
                 if (el.Array is IrVar eav && _slots.TryGetValue(eav.Name, out var earr) && ReadOnly(earr, a.Loc)) return;
                 var array = Expr(el.Array);
-                var index = Expr(el.Index);
+                var (index, suffix) = ElementIndex(el);
                 var value = Expr(a.Value);
                 var current = Fresh();
                 WithArrays([(el.Array, array)], () =>
                 {
-                    Line($"let {current} = {(IsSpan(el.Array) ? "Span." : "")}read {array} {index};");
-                    Line($"{(IsSpan(el.Array) ? "Span." : "")}write {array} {index} {Update(current, efield, value, a.Loc)};");
+                    Line($"let {current} = {(IsSpan(el.Array) ? "Span." : "")}read{suffix} {array} {index};");
+                    Line($"{(IsSpan(el.Array) ? "Span." : "")}write{suffix} {array} {index} {Update(current, efield, value, a.Loc)};");
                 });
                 return;
             }
@@ -4624,10 +4624,10 @@ public sealed class CodeEmitter(
             case IrElement el:
             {
                 var array = Expr(el.Array);
-                var index = Expr(el.Index);
+                var (index, suffix) = ElementIndex(el);
                 var t = Fresh();
                 WithArrays([(el.Array, array)], () =>
-                    Line($"let {t} = {(IsSpan(el.Array) ? "Span." : "")}read {array} {index};"));
+                    Line($"let {t} = {(IsSpan(el.Array) ? "Span." : "")}read{suffix} {array} {index};"));
                 return t;
             }
 
@@ -5467,12 +5467,43 @@ public sealed class CodeEmitter(
             // identity and there is no cast function to name.
             var fn = Types.CastFunction(f, t);
             if (fn is null && Types.Machine(f) == Types.Machine(t)) return operand;
+            // R24.16. The frontend's conversion of an array index is not a cast, so what is
+            // stated above does not apply: the index is narrowed exactly, and the narrowing's
+            // precondition is that it is an index at all.
+            if (cv.Exact && t == PrimKind.Int && f is PrimKind.Long or PrimKind.ULong or PrimKind.UInt)
+                return $"({(f == PrimKind.Long ? "int64" : f == PrimKind.ULong ? "uint64" : "uint32")}_to_index {operand})";
             if (fn is not null) return $"({fn} {operand})";
         }
 
         diagnostics.Unsupported(cv.Loc, $"The conversion from `{from}` to `{to}`",
             "Only conversions between C#'s integer types are translated.");
         return operand;
+    }
+
+    /// <summary>
+    /// R24.16. The suffix naming <c>Pulse.Lib.CSharp.Array</c>'s accessors at a wider
+    /// index type, or <c>null</c> for an <c>int</c> index.
+    /// </summary>
+    private static string? IndexWidth(PrimKind kind) => kind switch
+    {
+        PrimKind.Long => "i64",
+        PrimKind.ULong => "u64",
+        PrimKind.UInt => "u32",
+        _ => null,
+    };
+
+    /// <summary>
+    /// R24.16. An array subscript's index, and the suffix of the accessor that takes it. A
+    /// <c>long</c>, <c>ulong</c> or <c>uint</c> index is passed as it is, to
+    /// <c>read_i64</c>/<c>write_i64</c> and their siblings, whose precondition is the
+    /// bounds check at the index's own type; narrowing it here would truncate.
+    /// </summary>
+    private (string Index, string Suffix) ElementIndex(IrElement el)
+    {
+        if (el.Index is IrConvert { Exact: true, Operand.Type: IrPrim { Kind: var f } } cv
+            && !IsSpan(el.Array) && IndexWidth(f) is { } w)
+            return (Expr(cv.Operand), "_" + w);
+        return (Expr(el.Index), "");
     }
 
     // =======================================================================

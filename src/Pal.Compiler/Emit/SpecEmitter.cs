@@ -333,7 +333,9 @@ public sealed class SpecEmitter(DiagnosticBag diagnostics)
                 // When it does not fit, the specification has to say what the code does,
                 // and what the code does is truncate (R13.1, F48). Reporting it as the
                 // identity would let a user prove `(byte)300 == 300`.
-                if (cv.Operand.Type is IrPrim { Kind: var src } && cv.Target is IrPrim { Kind: var dst }
+                // An exact conversion (R24.16) does not truncate, so it is the identity even
+                // when the ranges differ.
+                if (!cv.Exact && cv.Operand.Type is IrPrim { Kind: var src } && cv.Target is IrPrim { Kind: var dst }
                     && src != dst && dst != PrimKind.SpecInt && !Types.RangeFits(src, dst))
                 {
                     var v = Math(cv.Operand, scope);
@@ -962,7 +964,7 @@ public sealed class SpecEmitter(DiagnosticBag diagnostics)
             => s.Args.All(a => Triggerable(a, scope)),
         IrCall { Kind: CalleeKind.Spec } call => call.Args.All(a => Triggerable(a, scope)),
         IrConvert { Operand.Type: IrPrim { Kind: var src }, Target: IrPrim { Kind: var dst } } cv
-            => (src == dst || Types.RangeFits(src, dst)) && Triggerable(cv.Operand, scope),
+            => (cv.Exact || src == dst || Types.RangeFits(src, dst)) && Triggerable(cv.Operand, scope),
         _ => false,
     };
 
