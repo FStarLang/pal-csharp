@@ -140,6 +140,7 @@ Reference documents:
 | [`doc/surface_syntax.md`](doc/surface_syntax.md) | Everything you can write: contracts, loops, ownership, `[Spec]`, `[Lemma]`, `Ghost<T>`, raw Pulse |
 | [`doc/translation.md`](doc/translation.md) | The translation scheme, rule by rule: the specification of the emitter |
 | [`doc/internals.md`](doc/internals.md) | How the translator is built: pipeline, spec binding, IR, emitters, test harness |
+| [`doc/list-canon.md`](doc/list-canon.md) | Design notes for the `ListCanon` list-equation tactic: why it is built this way, its limits, and the F* facts it depends on |
 | [`doc/soundness-campaign.md`](doc/soundness-campaign.md) | Current account of soundness repairs, residual assumptions, and untested areas |
 | [`doc/soundness-audit.md`](doc/soundness-audit.md) | The earlier soundness audit (historical) |
 
