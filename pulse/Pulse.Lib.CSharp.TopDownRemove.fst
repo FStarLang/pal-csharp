@@ -728,6 +728,20 @@ let b2_tree (#r #a: Type0) (f0: fr r a) (s: nt r a)
     Seq.lemma_eq_intro (ST.keys (strip t)) (ST.keys (strip (fill f0 s)))
 #pop-options
 
+#push-options "--fuel 3 --ifuel 2 --z3rlimit 100"
+/// The rotated subtree keeps its boxes distinct.
+let b2_distinct (#r #a: Type0) (f0: fr r a) (s: nt r a)
+  : Lemma (requires distinct (nboxes (fill f0 s)) /\ lends f0.fsib)
+          (ensures (let (f0', f1') = b2_frames f0 in
+                    distinct (nboxes (fill f1' (fill f0' (recolorn s true))))))
+  = let T.Branch ql _ qr = f0.fsib in
+    if f0.went_right then begin
+      if nred ql then () else (let T.Branch _ _ _ = qr in ())
+    end else begin
+      if nred ql then (let T.Branch _ _ _ = ql in ()) else ()
+    end
+#pop-options
+
 #push-options "--fuel 2 --ifuel 2 --z3rlimit 80"
 /// The new frames' keys are on the sides the path takes.
 let b2_order (#r #a: Type0) (c: O.comparer a) (k: a) (f0: fr r a) (rest: list (fr r a)) (s: nt r a)
@@ -771,6 +785,7 @@ let fix_b2 (#r #a: Type0) (c: O.comparer a) (k0: Seq.seq a) (k: a) (f0: fr r a)
     distinct_plug rest t0;
     b2_shape f0 s;
     b2_tree f0 s;
+    b2_distinct f0 s;
     swap_boxes rest t0 t;
     keys_plug rest t0 t;
     rb_replace rest t0 t;

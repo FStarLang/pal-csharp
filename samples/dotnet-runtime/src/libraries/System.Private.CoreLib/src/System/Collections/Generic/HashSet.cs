@@ -510,6 +510,7 @@ namespace System.Collections.Generic
         [Ensures("Implies(!Result, !HashSet<T>.Mem(Old(@this.SpecComparer), Old(@this.SpecItems), item))")]
         [Ensures("Implies(!Result, @this.SpecItems == Old(@this.SpecItems))")]
         [Ensures("@this.SpecComparer == Old(@this.SpecComparer)")]
+        [Rlimit(2)]
         public bool Remove(T item)
         {
             if (_buckets != null)
