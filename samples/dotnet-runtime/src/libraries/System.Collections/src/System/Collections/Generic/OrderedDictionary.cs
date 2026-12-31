@@ -822,6 +822,7 @@ namespace System.Collections.Generic
         [Ensures("Pal.Implies(!Pal.Old(OrderedDictionary<TKey, TValue>.Mem(@this.SpecComparer, @this.SpecKeys, key)), Result && keyIndex == (index < 0 ? Pal.Old(@this.SpecCount) : index) && @this.SpecCount == Pal.Old(@this.SpecCount) + 1)")]
         [Ensures("Pal.Implies(!Pal.Old(OrderedDictionary<TKey, TValue>.Mem(@this.SpecComparer, @this.SpecKeys, key)), @this.SpecKeys == OrderedDictionary<TKey, TValue>.InsK(Pal.Old(@this.SpecKeys), keyIndex, key) && @this.SpecValues == OrderedDictionary<TKey, TValue>.InsV(Pal.Old(@this.SpecValues), keyIndex, value))")]
         [Ensures("Pal.Implies(Pal.Old(OrderedDictionary<TKey, TValue>.Mem(@this.SpecComparer, @this.SpecKeys, key)), behavior != InsertionBehavior.ThrowOnExisting)")]
+        [Rlimit(4)]
         private bool TryInsert(int index, TKey key, TValue value, InsertionBehavior behavior, out int keyIndex)
         {
             // Search for the key in the dictionary.
