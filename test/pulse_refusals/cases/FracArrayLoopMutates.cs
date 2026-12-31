@@ -13,12 +13,12 @@ public static class FracArrayLoopMutates
     public static void MutateFractionalArrayInLoop([Frac("p")] int[] a)
     {
         int i = 0;
-        // MARKER
         while (i < 1)
         {
             Pal.Invariant(0 <= i && i <= 1);
             Pal.Invariant(a.Length > 0);
             Pal.Decreases(1 - i);
+            // MARKER
             SetLoopElement(a);
             i++;
         }
