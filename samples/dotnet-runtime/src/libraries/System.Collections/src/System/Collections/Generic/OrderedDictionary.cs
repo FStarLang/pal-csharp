@@ -1846,6 +1846,7 @@ namespace System.Collections.Generic
                 var es0 = Pal.Proof?.Snapshot(Pal.Contents(newEntries)) ?? default;
                 WfHead(Pal.Contents(_buckets), Pal.Contents(newEntries), i, _comparer, Bof(Pal.Contents(newEntries), i));
                 PushEntryIntoBucket(ref newEntries[i], i);
+                Pal.Assert(Pal.Contents(newEntries) == Pal.SetAt(es0.Value, i, newEntries[i]));
                 PushStep(bs0.Value, Pal.Contents(_buckets), es0.Value, Pal.Contents(newEntries), oldBuckets.Value, oldEntries.Value, i, count, _comparer);
             }
             ResizePairs(Pal.Contents(newEntries), oldEntries.Value, count);

@@ -194,6 +194,7 @@ public static class Adler32
                        Pal.Contents(buf)[offset], Pal.Contents(buf)[offset]);
                 S1Step(n, s1, Pal.Contents(buf)[offset]);
                 s1 = s1 + (uint)(buf[offset++] & 0xff);
+                Pal.Assert(offset + (n - 1) + count == Pal.Old(offset) + Pal.Old(count));
                 // `s1` is only *congruent* to the specification's unreduced accumulator,
                 // never equal to it, so the step that adds `s1` to `s2` must be justified
                 // by congruence on both summands — which is what the first `ModAdd` above

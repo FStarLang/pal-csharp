@@ -182,7 +182,8 @@ let rec filter_prefix_facts (#a: Type0) (c: O.comparer a) (s: Seq.seq a) (f: D.f
           = if j < Seq.length r then () else lt i in
         introduce forall (i j: nat). i < j /\ j < Seq.length r' ==>
                                      O.compare c (Seq.index r' i) (Seq.index r' j) < 0
-        with introduce _ ==> _ with srt i j
+        with introduce _ ==> _ with srt i j;
+        FStar.Classical.forall_intro (contains_snoc r x)
       end
     end
 
